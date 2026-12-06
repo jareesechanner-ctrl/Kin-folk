@@ -112,6 +112,14 @@ SHEETS = [
     # Unclipped mines sheet: the quarry pit with tools (top right)
     dict(src='clean_unclipped_shallow_deep_mines_chroma_key', id='mines', kind='iso', key='magenta',
          boxes={'quarry': (512, 4, 1020, 504)}, base=True),
+    # Ambient life. Animals and vehicles are stored at twice their on-map size and drawn at half scale.
+    dict(src='wild_animals_6x3_animated_stag_boar_wolf', id='wild', kind='unit', key='magenta', cols=6, rows=3,
+         height=48, names=[f'{n}{i}' for n in ('stag', 'boar', 'wolf') for i in range(1, 7)]),
+    dict(src='bear_livestock_6x3_animated_bear_sheep_cow', id='herd', kind='unit', key='magenta', cols=6, rows=3,
+         height=48, names=[f'{n}{i}' for n in ('bear', 'sheep', 'cow') for i in range(1, 7)]),
+    # Carts sheet: hand cart (6 frames), ox wagon (5), war longship (5) - not on a regular grid, so boxed
+    dict(src='carts_ox_wagons_war_longship_animated', id='carts', kind='unit', key='magenta', height=64,
+         boxes={'handcart1': (2, 10, 168, 172), 'handcart2': (172, 10, 339, 172), 'handcart3': (343, 10, 510, 172), 'handcart4': (514, 10, 680, 172), 'handcart5': (684, 10, 851, 172), 'handcart6': (855, 10, 1022, 172), 'oxwagon1': (7, 186, 197, 360), 'oxwagon2': (208, 186, 394, 360), 'oxwagon3': (409, 186, 599, 360), 'oxwagon4': (617, 186, 807, 360), 'oxwagon5': (818, 186, 1012, 360), 'longship1': (7, 366, 197, 570), 'longship2': (208, 366, 394, 570), 'longship3': (409, 366, 599, 570), 'longship4': (617, 366, 807, 570), 'longship5': (818, 366, 1012, 570)}),
     # Forest regrowth stages: a free-form sheet, so each piece is a hand-picked box (1024px source).
     # stage1 = stumps, stage2 = saplings, stage3 = young sparse grove, stage4 = mature edge groves,
     # edge_pine / edge_oak = single trees left flanking roads cut through forest.

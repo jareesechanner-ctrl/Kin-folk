@@ -467,3 +467,30 @@ export function drawRoadDecal(ctx: CanvasRenderingContext2D, needed: string[], o
 export function drawStitchTile(ctx: CanvasRenderingContext2D, art: [string, string], ox: number, oy: number): boolean {
   return drawStitchFrame(ctx, art[0], art[1], ox + 64, oy + 96);
 }
+
+// Ambient life sheets (wild, herd, carts): six-frame rows that all face right, stored at twice map size.
+const GRAZE_FRAME: Record<string, number> = { stag: 2, boar: 1, wolf: 1, bear: 1, sheep: 4, cow: 4 };
+const WALK_FRAMES: Record<string, number[]> = {
+  stag: [3, 4, 5, 6], boar: [1, 2, 3, 4, 5, 6], wolf: [1, 2, 3, 4, 5, 6], bear: [1, 2, 3, 4, 5, 6],
+  sheep: [1, 2, 3, 5, 6], cow: [1, 2, 3, 6], handcart: [1, 2, 3, 4, 5, 6], oxwagon: [1, 2, 3, 4, 5],
+  longship: [1, 2, 3, 4, 5],
+};
+const AMBIENT_SHEET: Record<string, string> = {
+  stag: 'wild', boar: 'wild', wolf: 'wild', bear: 'herd', sheep: 'herd', cow: 'herd',
+  handcart: 'carts', oxwagon: 'carts', longship: 'carts',
+};
+
+/**
+ * An animal, cart or ship with its feet (or waterline) at (x, y). Moving creatures cycle their walk frames,
+ * standing ones hold a grazing pose. flip turns a right-facing sprite to face left.
+ */
+export function drawAmbient(
+  ctx: CanvasRenderingContext2D, kind: string, x: number, y: number, t: number,
+  moving: boolean, flip: boolean, scale = 0.5,
+): boolean {
+  const sheet = AMBIENT_SHEET[kind];
+  const walk = WALK_FRAMES[kind];
+  if (!sheet || !walk) return false;
+  const i = moving || !(kind in GRAZE_FRAME) ? walk[Math.floor(t * 7) % walk.length] : GRAZE_FRAME[kind];
+  return drawStitchFrame(ctx, sheet, `${kind}${i}`, x, y, scale, flip);
+}

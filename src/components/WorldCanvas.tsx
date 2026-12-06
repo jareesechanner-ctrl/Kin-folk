@@ -29,11 +29,13 @@ import {
   stitchRuinArt,
   drawMountainRocks,
   drawDockBoat,
+  drawAmbient,
   stitchRoleFor,
   StitchPose,
   StitchRole,
   stitchTerrainProp,
 } from '../engine/stitchSprites';
+import { herdFor, roadTours, shipFor, vehiclesOnRoads, wander, wildAnimalFor, type Vehicle } from '../engine/ambient';
 import { BUILDINGS, RESOURCE_INFO, WALL_TIERS, TERRAIN_INFO } from '../sim/constants';
 import { getRelation } from '../sim/diplomacy';
 import { getClanPeople } from '../sim/people';
@@ -1177,6 +1179,16 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         } });
       }
 
+      // Ambient traffic: carts loop each finished road network; keyed by the tile they are on for depth order
+      const carts = new Map<string, Vehicle[]>();
+      for (const v of vehiclesOnRoads(roadTours(w.grid), elapsed)) {
+        const key = `${v.tileR},${v.tileC}`;
+        carts.set(key, [...(carts.get(key) ?? []), v]);
+      }
+      // Grid offset (dr, dc) from a tile centre to screen pixels
+      const isoDx = (dr: number, dc: number) => (dc - dr) * HALF_W;
+      const isoDy = (dr: number, dc: number) => (dr + dc) * QUARTER_W;
+
       // 1. Painter-sorted isometric tiles (terrain + buildings + palisades + bridges)
       for (let depth = 0; depth <= ROWS + COLS - 2; depth++) {
         for (let r = 0; r < ROWS; r++) {
@@ -1509,6 +1521,28 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           }
           // Roads cut through forest keep one or two edge trees standing beside them
           if (roadInForest) drawRoadFlankTrees(ctx, tile, ox, oy);
+
+          // Ambient life: wildlife in the woods, herds beside farms, longships on open water, carts on roads
+          {
+            const cx = ox + 64, cy = oy + 96;
+            const beast = wildAnimalFor(tile, w.season) ?? herdFor(tile, w.grid);
+            if (beast) {
+              const slow = beast === 'sheep' || beast === 'cow' || beast === 'bear';
+              const m = wander(r, c, elapsed, slow ? 22 : 14, slow ? 0.2 : 0.28);
+              const dx = isoDx(m.dr, m.dc);
+              drawAmbient(ctx, beast, cx + dx, cy + isoDy(m.dr, m.dc) + 4, elapsed, m.moving,
+                (m.alongC ? m.dir : -m.dir) < 0);
+            } else if (w.season !== 'Winter' && shipFor(tile)) {
+              const m = wander(r, c, elapsed, 30, 0.3);
+              const bob = Math.sin(elapsed * 1.4 + r + c) * 1.2;
+              drawAmbient(ctx, 'longship', cx + isoDx(m.dr, m.dc), cy + isoDy(m.dr, m.dc) + 8 + bob, elapsed * 0.6,
+                true, (m.alongC ? m.dir : -m.dir) < 0);
+            }
+            for (const v of carts.get(`${r},${c}`) ?? []) {
+              const vx = ORIGIN_X + (v.fc - v.fr) * HALF_W + 64, vy = ORIGIN_Y + (v.fr + v.fc) * QUARTER_W + 96;
+              drawAmbient(ctx, v.kind, vx, vy + 2, elapsed, true, v.dc - v.dr < 0);
+            }
+          }
 
           // Active Land Clearing Task visual stakes & % progress bar
           if (tile.clearingTask) {

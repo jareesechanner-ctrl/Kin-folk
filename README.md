@@ -24,6 +24,14 @@ and mirrored to join neighbouring roads, bridges and gates. Mountains carry loos
 sheet; quarries and mines use its quarry pit and mine entrance. Sieges run the animated catapult, ram and ballista
 rows; battles use the clash, arrow volley and blast rows of the battle effects sheet. Docks get a moored longship.
 
+## Ambient life
+
+Purely visual and deterministic (`src/engine/ambient.ts`), drawn in tile depth order:
+- about one forest tile in seven has a stag, boar, wolf or bear (bears hibernate in winter; a few wolves roam hills);
+- sheep and cows graze open grass beside finished farms;
+- hand carts and ox wagons loop each connected network of finished roads and bridges;
+- longships sail on about one open-water tile in twenty, except in winter when the water freezes.
+
 ## Forest regrowth
 
 `src/sim/forest.ts`. Logging a forest tile leaves stumps (stage 1) instead of bare grass. Each year an untouched tile

@@ -52,6 +52,11 @@ People are only born into households: births and new towns need safe food stores
 food laid by) (`src/sim/growth.ts`). Speeds: Pause, Slow Burn (1 year per 15 minutes), Steady (2 minutes), Brisk
 (15 seconds), Rush (about 1.5 seconds); the clock catches up on real time, so slow frames do not slow the year.
 
+Villagers keep an eight-day round (`src/sim/errands.ts`): five days at work, a day's errand in town (market, temple,
+tavern or the plaza), two at home; children and elders spend most days at home with visits to the plaza. Commuters keep
+to the streets (open ground costs them 2.5x), so traffic runs home, work and town along the avenues; builders, miners
+and clearers go straight to their site.
+
 Armies draw in formation (`src/engine/formations.ts`): a two-rank phalanx for infantry, a staggered arc for archers, a
 V-wedge for cavalry, loosening into duels on contact.
 

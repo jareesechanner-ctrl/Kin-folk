@@ -10,7 +10,12 @@ export interface PathOptions {
   moverClanId?: string;
   boat?: boolean;
   mounted?: boolean;
+  /** Villagers on errands keep to the streets: open ground costs extra, so routes follow roads where they can. */
+  streets?: boolean;
 }
+
+/** How much more a street-keeping walker pays to cross open ground instead of a road. */
+export const OFF_STREET_FACTOR = 2.5;
 
 interface PathCache {
   path?: GridPoint[];
@@ -43,6 +48,14 @@ export function isEnemyIntactWall(tile: TileData, clanId?: string): boolean {
 }
 
 export function tileMoveCost(world: WorldState, r: number, c: number, opts: PathOptions = {}): number {
+  const base = baseMoveCost(world, r, c, opts);
+  if (!opts.streets || !Number.isFinite(base)) return base;
+  const b = world.grid[r][c].building;
+  const street = !!b && (b.type === 'road' || b.type === 'bridge' || b.type === 'gatehouse');
+  return street ? base : base * OFF_STREET_FACTOR;
+}
+
+function baseMoveCost(world: WorldState, r: number, c: number, opts: PathOptions = {}): number {
   const tile = world.grid[r]?.[c];
   if (!tile) return Infinity;
   if (tile.terrain === 'mountains') return isMountainPass(tile) ? MOUNTAIN_PASS_COST : Infinity;
@@ -177,7 +190,7 @@ export function stepAlongGridPath(
 ): { arrived: boolean; blocked: boolean; entered?: TileData } {
   pos.r = Math.round(pos.r);
   pos.c = Math.round(pos.c);
-  const goalKey = [goalR, goalC, opts.moverClanId, opts.boat, opts.mounted].join(':');
+  const goalKey = [goalR, goalC, opts.moverClanId, opts.boat, opts.mounted, opts.streets].join(':');
   const next = cache.path?.[0];
   const valid = (point: GridPoint) =>
     Math.abs(pos.r - point.r) + Math.abs(pos.c - point.c) === 1 &&

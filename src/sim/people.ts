@@ -1,3 +1,4 @@
+import { errandFor, townSpotFor } from './errands';
 import { closeFoodSeason, FOOD_PER_PERSON_PER_DAY, hasFoodSurplus, recordFoodEaten, recordFoodProduced } from './growth';
 import { canCloseFortification } from './buildings';
 import { markLogged } from './forest';
@@ -654,13 +655,19 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
 
     if (!isMarching) {
       const positionTile = world.grid[Math.round(p.pos.r)]?.[Math.round(p.pos.c)];
-      const opts = { moverClanId: p.clanId, boat: p.job === 'trader' || (!!positionTile && isDeepWater(positionTile)) };
+      const opts = { moverClanId: p.clanId, boat: p.job === 'trader' || (!!positionTile && isDeepWater(positionTile)),
+        // Commuters keep to the streets; builders, miners and clearers head straight for their site
+        streets: !p.retreatTo && !localWork };
       const trip = p.tradeTrip;
       const partner = trip ? world.clans[trip.partnerClanId] : null;
       if (trip && (!partner?.alive || trip.originClanId !== p.clanId ||
           world.grid[trip.r]?.[trip.c]?.ownerClanId !== trip.partnerClanId)) p.tradeTrip = undefined;
-      const working = p.workTile && (localWork || world.day % 6 < 4);
-      let dest = working ? p.workTile : (p.homeTile ?? p.workTile);
+      // The day's errand: work, a trip into town, or home (builders, miners and clearers stay on site)
+      const errand = localWork ? 'work' : errandFor(p, world.totalDays);
+      const working = p.workTile && errand === 'work';
+      let dest = working ? p.workTile
+        : errand === 'town' && settlement ? townSpotFor(world, p, settlement)
+          : (p.homeTile ?? p.workTile);
       if (working && localWork && workTile) {
         if (atWork) {
           dest = null;

@@ -1,4 +1,4 @@
-import { isBridge, isDeepWater, tileMoveCost } from '../sim/pathfinding';
+import { isBridge, isDeepWater, NEIGHBOURS, tileMoveCost } from '../sim/pathfinding';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
@@ -12,12 +12,25 @@ import {
   TILE_ANIM_URIS,
   TILE_DATA_URIS,
 } from '../engine/tileAssets.js';
+import {
+  drawStitchFrame,
+  drawStitchPerson,
+  drawStitchRider,
+  drawStitchTile,
+  loadStitchSprites,
+  stitchBuildingArt,
+  stitchRoleFor,
+  StitchPose,
+  StitchRole,
+  stitchTerrainArt,
+} from '../engine/stitchSprites';
 import { BUILDINGS, RESOURCE_INFO, WALL_TIERS, TERRAIN_INFO } from '../sim/constants';
 import { getRelation } from '../sim/diplomacy';
 import { getClanPeople } from '../sim/people';
 import { getBattleForces, getClanUnitType } from '../sim/war';
 import {
   ArmyUnitType,
+  BuildingInstance,
   TimeSpeed,
   CreatorToolMode,
   MapOverlayMode,
@@ -42,8 +55,17 @@ const MINIMAP_TERRAIN_COLORS: Record<string, string> = {
 };
 
 type Point = { r: number; c: number };
+const OPEN_BUILDINGS = new Set(['farm', 'quarry', 'docks', 'road', 'bridge', 'wall', 'monument']);
+
+function isIndoors(world: WorldState, { r, c }: Point) {
+  const building = world.grid[Math.round(r)]?.[Math.round(c)]?.building;
+  return !!building && building.stage === 'complete' && !building.breached &&
+    !OPEN_BUILDINGS.has(building.type);
+}
+
 type WalkerMotion = Point & {
   from: Point; to: Point; since: number; distance: number; facing: number; moving: boolean;
+  away?: boolean;
 };
 
 function animateWalker(motions: Map<string, WalkerMotion>, id: string, point: Point, now: number, duration: number) {
@@ -59,6 +81,7 @@ function animateWalker(motions: Map<string, WalkerMotion>, id: string, point: Po
     motion.to = { r: point.r, c: point.c };
     motion.since = now;
     motion.facing = point.c - motion.from.c - point.r + motion.from.r >= 0 ? 1 : -1;
+    motion.away = point.r + point.c < motion.from.r + motion.from.c - 0.01;
   }
   const t = duration > 0 ? Math.min(1, (now - motion.since) / duration) : 1;
   motion.r = motion.from.r + (motion.to.r - motion.from.r) * t;
@@ -147,6 +170,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
     triggeredArmies: new Set(),
   });
   const imageCacheRef = useRef<Record<string, HTMLImageElement>>({});
+  useEffect(() => { loadStitchSprites(); }, []);
   const animCacheRef = useRef<Record<string, HTMLImageElement[]>>({});
   const ROWS = world.gridSize;
   const COLS = world.gridSize;
@@ -475,8 +499,9 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           for (const p of Object.values(stateRef.current.world.people)) {
             if (!p.alive || !isVisible(p.pos.r, p.pos.c)) continue;
             const vp = visualPeopleRef.current.get(p.id) || p.pos;
+            if (isIndoors(stateRef.current.world, vp)) continue;
             const px = ORIGIN_X + (vp.c - vp.r) * HALF_W + 64;
-            const py = ORIGIN_Y + (vp.r + vp.c) * QUARTER_W + 78;
+            const py = ORIGIN_Y + (vp.r + vp.c) * QUARTER_W + 86;
             const d = Math.hypot(wx - px, wy - py);
             if (d < bestD) {
               bestD = d;
@@ -572,8 +597,9 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           for (const p of Object.values(stateRef.current.world.people)) {
             if (!p.alive || !isVisible(p.pos.r, p.pos.c)) continue;
             const vp = visualPeopleRef.current.get(p.id) || p.pos;
+            if (isIndoors(stateRef.current.world, vp)) continue;
             const px = ORIGIN_X + (vp.c - vp.r) * HALF_W + 64;
-            const py = ORIGIN_Y + (vp.r + vp.c) * QUARTER_W + 78;
+            const py = ORIGIN_Y + (vp.r + vp.c) * QUARTER_W + 86;
             const d = Math.hypot(wx - px, wy - py);
             if (d < bestD) {
               bestD = d;
@@ -690,142 +716,159 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       ctx.scale(cameraRef.current.zoom, cameraRef.current.zoom);
       ctx.imageSmoothingEnabled = false;
 
-      const drawPalisadeEdge = (
-        x1: number,
-        y1: number,
-        x2: number,
-        y2: number,
-        isGate: boolean,
-        clanColor?: string,
-        tier: 1 | 2 | 3 = 1,
-        breached = false
-      ) => {
-        const steps = 7;
-        const logH = tier === 3 ? 18 : tier === 2 ? 15 : 13;
-
-        if (breached && !isGate) {
-          // Splintered breached section in middle
-          for (const t of [0.14, 0.86]) {
-            const sx = x1 + (x2 - x1) * t;
-            const sy = y1 + (y2 - y1) * t;
-            ctx.fillStyle = '#141312';
-            ctx.fillRect(sx - 2.5, sy - 9, 5, 10);
-            ctx.fillStyle = tier >= 2 ? '#64748b' : '#78350f';
-            ctx.fillRect(sx - 1.5, sy - 8, 3, 8);
-          }
-          ctx.fillStyle = 'rgba(239, 68, 68, 0.55)';
-          ctx.fillRect((x1 + x2) / 2 - 5, (y1 + y2) / 2 - 4, 10, 4);
-          return;
-        }
-
-        if (isGate) {
-          for (const t of [0.1, 0.24, 0.76, 0.9]) {
-            const sx = x1 + (x2 - x1) * t;
-            const sy = y1 + (y2 - y1) * t;
-            const isTower = t === 0.24 || t === 0.76;
-            const h = isTower ? (tier === 3 ? 22 : 17) : 12;
-            const wPost = tier >= 2 && isTower ? 7 : 5;
-            ctx.fillStyle = '#141312';
-            ctx.fillRect(sx - wPost / 2, sy - h, wPost, h + 1);
-            ctx.fillStyle = tier >= 2 ? '#94a3b8' : '#92400e';
-            ctx.fillRect(sx - wPost / 2 + 1, sy - h + 1, wPost - 2.5, h - 1);
-            ctx.fillStyle = tier >= 2 ? '#475569' : '#57280a';
-            ctx.fillRect(sx + 0.5, sy - h + 1, 1.5, h - 1);
-          }
-          if (tier === 3) {
-            // Stone gatehouse lintel arch connecting twin towers
-            const gx1 = x1 + (x2 - x1) * 0.24;
-            const gy1 = y1 + (y2 - y1) * 0.24 - 16;
-            const gx2 = x1 + (x2 - x1) * 0.76;
-            const gy2 = y1 + (y2 - y1) * 0.76 - 16;
-            ctx.strokeStyle = '#141312';
-            ctx.lineWidth = 4;
-            ctx.beginPath();
-            ctx.moveTo(gx1, gy1);
-            ctx.lineTo(gx2, gy2);
-            ctx.stroke();
-            ctx.strokeStyle = '#cbd5e1';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-          }
-          if (clanColor) {
-            const gx = x1 + (x2 - x1) * 0.24;
-            const gy = y1 + (y2 - y1) * 0.24 - (tier === 3 ? 22 : 17);
-            ctx.fillStyle = clanColor;
-            ctx.fillRect(gx + 1, gy, 7, 5);
-            ctx.strokeStyle = '#141312';
-            ctx.lineWidth = 0.8;
-            ctx.strokeRect(gx + 1, gy, 7, 5);
-          }
-          return;
-        }
-
-        if (tier >= 2) {
-          // Tier 2 / Tier 3 Stone Battlement Wall
-          ctx.strokeStyle = '#141312';
-          ctx.lineWidth = tier === 3 ? 8 : 6.5;
+      const drawDefence = (b: BuildingInstance, ox: number, oy: number) => {
+        const tier = b.wallTier ?? 1;
+        const wood = ['#a89066', '#856844', '#695239'];
+        const stone = ['#b7b1a0', '#8e8a7c', '#6e6c61'];
+        const material = tier === 1 ? wood : stone;
+        const centerY = oy + 96;
+        const polygon = (points: number[][], fill: string) => {
           ctx.beginPath();
-          ctx.moveTo(x1, y1 - 5);
-          ctx.lineTo(x2, y2 - 5);
+          points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+          ctx.closePath();
+          ctx.fillStyle = fill;
+          ctx.fill();
+          ctx.strokeStyle = '#453d32';
+          ctx.lineWidth = 1;
           ctx.stroke();
-          ctx.strokeStyle = tier === 3 ? '#94a3b8' : '#64748b';
-          ctx.lineWidth = tier === 3 ? 5.5 : 4.2;
-          ctx.stroke();
-          // Crenellation merlons along wall
-          for (let i = 0; i < steps; i++) {
-            const t = (i + 0.5) / steps;
-            const sx = x1 + (x2 - x1) * t;
-            const sy = y1 + (y2 - y1) * t;
-            ctx.fillStyle = '#141312';
-            ctx.fillRect(sx - 3, sy - logH, 6, 6);
-            ctx.fillStyle = '#cbd5e1';
-            ctx.fillRect(sx - 2, sy - logH + 1, 2.5, 4);
-            ctx.fillStyle = '#64748b';
-            ctx.fillRect(sx + 0.5, sy - logH + 1, 1.8, 4);
+        };
+        // Project each solid along the same 2:1 axes as the tile grid.
+        const block = (r: number, c: number, width: number, depth: number, height: number, z = 0,
+          colors = material) => {
+          const point = (dr: number, dc: number, dz: number) =>
+            [ox + 64 + (c + dc - r - dr) * HALF_W, centerY + (c + dc + r + dr) * QUARTER_W - z - dz];
+          const a = point(0, 0, height), left = point(depth, 0, height);
+          const right = point(0, width, height), front = point(depth, width, height);
+          polygon([left, front, point(depth, width, 0), point(depth, 0, 0)], colors[1]);
+          polygon([right, front, point(depth, width, 0), point(0, width, 0)], colors[2]);
+          polygon([a, left, front, right], colors[0]);
+          if (height >= 14) {
+            ctx.strokeStyle = colors[2] + '85';
+            ctx.lineWidth = 0.8;
+            for (let row = 6; row < height - 3; row += 6) {
+              const [x1, y1] = point(depth, 0, row);
+              const [x2, y2] = point(depth, width, row);
+              ctx.beginPath();
+              ctx.moveTo(x1, y1);
+              ctx.lineTo(x2, y2);
+              ctx.stroke();
+            }
+          }
+        };
+
+        if (b.breached) {
+          for (const [r, c, h] of [[-.17, -.29, 6], [0, -.09, 3], [.08, .10, 4], [.02, .28, 6]]) {
+            block(r, c, .12, .12, h);
           }
           return;
         }
-
-        // Tier 1: Continuous sharpened timber stakes
-        for (let i = 0; i < steps; i++) {
-          const t = (i + 0.5) / steps;
-          const sx = x1 + (x2 - x1) * t;
-          const sy = y1 + (y2 - y1) * t;
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(sx - 2.5, sy - logH, 5, logH + 1);
-          ctx.fillRect(sx - 1.5, sy - logH - 2, 3, 2);
-          ctx.fillStyle = '#b45309';
-          ctx.fillRect(sx - 1.6, sy - logH + 1, 1.8, logH - 1);
-          ctx.fillStyle = '#78350f';
-          ctx.fillRect(sx + 0.2, sy - logH + 1, 1.5, logH - 1);
+        if (b.stage === 'foundation') {
+          block(-.18, -.36, .72, .31, 3, 0, stone);
+          return;
         }
-        ctx.strokeStyle = '#141312';
-        ctx.lineWidth = 3.0;
-        ctx.beginPath();
-        ctx.moveTo(x1, y1 - 6);
-        ctx.lineTo(x2, y2 - 6);
-        ctx.stroke();
-        ctx.strokeStyle = '#d97706';
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
+        const scale = b.stage === 'framing' ? .48 : b.stage === 'finishing' ? .78 : 1;
+        if (b.type === 'watchtower') {
+          block(-.17, -.17, .34, .34, 32 * scale);
+          block(-.23, -.23, .46, .46, 5, 32 * scale, wood);
+          if (b.stage === 'complete') block(-.25, -.25, .5, .5, 5, 45, ['#986443', '#795038', '#674433']);
+        } else if (b.type === 'gatehouse') {
+          const h = 23 * scale;
+          block(-.18, -.41, .21, .31, h);
+          block(-.18, .20, .21, .31, h);
+          block(-.15, -.20, .40, .25, 6, 13 * scale);
+          if (b.stage === 'complete') {
+            block(-.21, -.43, .25, .36, 5, h, wood);
+            block(-.21, .18, .25, .36, 5, h, wood);
+          }
+        } else if (tier === 1) {
+          for (let post = 0; post < 7; post++) {
+            block(-.13, -.38 + post * .11, .10, .14, (15 + post % 2) * scale);
+          }
+        } else {
+          const h = (tier === 3 ? 23 : 17) * scale;
+          block(-.13, -.40, .8, tier === 3 ? .26 : .20, h);
+          for (let post = 0; post < 5; post++) {
+            block(-.13, -.40 + post * .17, .10, .12, tier === 3 ? 6 : 4, h);
+          }
+        }
       };
 
-      // Helper: Draw 16-bit isometric wooden river bridge spanning a river crossing
+      function waterTile(r: number, c: number) {
+        const terrain = w.grid[r]?.[c]?.terrain;
+        return terrain === 'river' || terrain === 'lake';
+      }
+
+      const drawWater = (ox: number, oy: number, r: number, c: number) => {
+        const tile = w.grid[r][c];
+        const coast = tile.terrain === 'coast';
+        const ford = tile.terrain === 'river' && tile.visualTileId === 'c07_river_ford_stone' && !isBridge(tile);
+        const center = { x: ox + 64, y: oy + 96 };
+        const edges = [
+          { dr: -1, dc: 0, x1: ox + 64, y1: oy + 64, x2: ox + 128, y2: oy + 96 },
+          { dr: 1, dc: 0, x1: ox, y1: oy + 96, x2: ox + 64, y2: oy + 128 },
+          { dr: 0, dc: -1, x1: ox, y1: oy + 96, x2: ox + 64, y2: oy + 64 },
+          { dr: 0, dc: 1, x1: ox + 64, y1: oy + 128, x2: ox + 128, y2: oy + 96 },
+        ];
+
+        drawDiamond(ox, oy);
+        ctx.fillStyle = coast ? '#aaa17a' : ford ? '#577d73' : tile.terrain === 'lake' ? '#365766' : '#416676';
+        ctx.fill();
+
+        for (const edge of edges) {
+          const nr = r + edge.dr, nc = c + edge.dc;
+          const neighbor = w.grid[nr]?.[nc];
+          const isBank = coast ? waterTile(nr, nc) || !neighbor : !!neighbor && !waterTile(nr, nc);
+          if (!isBank) continue;
+          const towardCenter = coast ? 0.23 : 0.26;
+          ctx.fillStyle = coast ? '#c3b68a' : '#62847c';
+          ctx.beginPath();
+          ctx.moveTo(edge.x1, edge.y1);
+          ctx.lineTo(edge.x2, edge.y2);
+          ctx.lineTo(edge.x2 + (center.x - edge.x2) * towardCenter, edge.y2 + (center.y - edge.y2) * towardCenter);
+          ctx.lineTo(edge.x1 + (center.x - edge.x1) * towardCenter, edge.y1 + (center.y - edge.y1) * towardCenter);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        if (coast) return;
+        for (let line = 0; line < 4; line++) {
+          const ripple = Math.floor((elapsed * 4 + r * 2 + c + line * 3) % 7) - 3;
+          const x = ox + 38 + (r * 13 + c * 7 + line * 17) % 45;
+          const y = oy + 83 + (r * 9 + c * 11 + line * 13) % 25;
+          ctx.fillStyle = line % 2 ? '#809e9a' : '#577c86';
+          ctx.globalAlpha = 0.43;
+          ctx.fillRect(x + ripple, y, 7 + line * 2, 1.5);
+          ctx.globalAlpha = 1;
+        }
+
+        if (ford) {
+          const options = { moverClanId: tile.ownerClanId ?? undefined };
+          for (const { dr, dc } of edges) {
+            if (waterTile(r + dr, c + dc) ||
+                !Number.isFinite(tileMoveCost(w, r + dr, c + dc, options))) continue;
+            for (const t of [0.19, 0.34]) {
+              const x = center.x + (dc - dr) * HALF_W * t;
+              const y = center.y + (dc + dr) * QUARTER_W * t;
+              ctx.fillStyle = '#495d58';
+              ctx.fillRect(x - 5, y - 2, 11, 6);
+              ctx.fillStyle = '#b2b39b';
+              ctx.fillRect(x - 4, y - 3, 9, 4);
+            }
+          }
+          ctx.fillStyle = '#b2b39b';
+          ctx.fillRect(center.x - 5, center.y - 2, 10, 5);
+        }
+      };
+
+      // Keep the deck on the axis that connects the usable banks.
       const drawRiverBridge = (ox: number, oy: number, r: number, c: number) => {
-        const riverVert =
-          w.grid[r - 1]?.[c]?.terrain === 'river' || w.grid[r + 1]?.[c]?.terrain === 'river';
-        const riverHoriz =
-          w.grid[r]?.[c - 1]?.terrain === 'river' || w.grid[r]?.[c + 1]?.terrain === 'river';
-        // Cross perpendicular to river flow (default SW-NE span across NW-SE stream)
-        const spanC = riverVert && !riverHoriz ? true : !riverHoriz ? true : false;
+        const bank = (rr: number, cc: number) =>
+          Number.isFinite(tileMoveCost(w, rr, cc)) && !waterTile(rr, cc) ? 1 : 0;
+        const alongC = bank(r, c - 1) + bank(r, c + 1);
+        const alongR = bank(r - 1, c) + bank(r + 1, c);
+        const spanC = alongC >= alongR;
 
         ctx.save();
-        // Water foam ripples around pilings
-        const ripple = Math.sin(elapsed * 3.5 + r + c) * 2;
-        ctx.fillStyle = 'rgba(224, 242, 254, 0.72)';
-        ctx.fillRect(ox + 48 + ripple, oy + 102, 10, 2);
-        ctx.fillRect(ox + 68 - ripple, oy + 90, 10, 2);
-
         // Bridge endpoints across the 2:1 isometric diamond
         const pStart = spanC ? { x: ox + 32, y: oy + 80 } : { x: ox + 96, y: oy + 80 };
         const pEnd = spanC ? { x: ox + 96, y: oy + 112 } : { x: ox + 32, y: oy + 112 };
@@ -836,17 +879,17 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         for (const t of [0.2, 0.5, 0.8]) {
           const bx = pStart.x + (pEnd.x - pStart.x) * t;
           const by = pStart.y + (pEnd.y - pStart.y) * t;
-          ctx.fillStyle = '#141312';
+          ctx.fillStyle = '#4c4235';
           ctx.fillRect(bx - perpX * 0.5 - 2, by - perpY * 0.5 - 2, 4, 10);
           ctx.fillRect(bx + perpX * 0.5 - 2, by + perpY * 0.5 - 2, 4, 10);
-          ctx.fillStyle = '#78350f';
+          ctx.fillStyle = '#68533a';
           ctx.fillRect(bx - perpX * 0.5 - 1, by - perpY * 0.5 - 1, 2, 8);
           ctx.fillRect(bx + perpX * 0.5 - 1, by + perpY * 0.5 - 1, 2, 8);
         }
 
         // Elevated timber plank deck
-        ctx.fillStyle = '#b45309';
-        ctx.strokeStyle = '#141312';
+        ctx.fillStyle = '#a18a63';
+        ctx.strokeStyle = '#4c4235';
         ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.moveTo(pStart.x - perpX * 0.65, pStart.y - perpY * 0.65 - 6);
@@ -858,7 +901,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         ctx.stroke();
 
         // Plank seam lines
-        ctx.strokeStyle = '#78350f';
+        ctx.strokeStyle = '#68533a';
         ctx.lineWidth = 1;
         for (let i = 1; i < 6; i++) {
           const t = i / 6;
@@ -872,27 +915,148 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
 
         // Twin wooden handrails with corner posts
         for (const side of [-0.65, 0.65]) {
-          ctx.strokeStyle = '#141312';
+          ctx.strokeStyle = '#4c4235';
           ctx.lineWidth = 2.6;
           ctx.beginPath();
           ctx.moveTo(pStart.x + perpX * side, pStart.y + perpY * side - 12);
           ctx.lineTo(pEnd.x + perpX * side, pEnd.y + perpY * side - 12);
           ctx.stroke();
-          ctx.strokeStyle = '#d97706';
+          ctx.strokeStyle = '#b29b72';
           ctx.lineWidth = 1.3;
           ctx.stroke();
 
           for (const t of [0, 0.5, 1]) {
             const px = pStart.x + (pEnd.x - pStart.x) * t + perpX * side;
             const py = pStart.y + (pEnd.y - pStart.y) * t + perpY * side - 6;
-            ctx.fillStyle = '#141312';
+            ctx.fillStyle = '#4c4235';
             ctx.fillRect(px - 1.5, py - 8, 3, 8);
-            ctx.fillStyle = '#92400e';
+            ctx.fillStyle = '#826a4b';
             ctx.fillRect(px - 0.8, py - 7, 1.6, 6);
           }
         }
         ctx.restore();
       };
+
+      const drawStylizedPerson = (px: number, py: number, options: {
+        clanColor: string; job: string; gender: 'F' | 'M'; weaponTier: number;
+        unitType?: ArmyUnitType; isChild?: boolean; moving?: boolean; attacking?: boolean;
+        phase: number; facing?: number; stitchRole?: StitchRole; pose?: StitchPose;
+      }) => {
+        if (options.stitchRole) {
+          const scale = 0.34;
+          const drawn = options.unitType === 'Mounted Riders'
+            ? drawStitchRider(ctx, px, py, options.facing ?? 1, options.clanColor, 0.3)
+            : drawStitchPerson(ctx, px, py, {
+              role: options.stitchRole, pose: options.pose ?? 'idle', facing: options.facing ?? 1,
+              clanColor: options.clanColor, scale,
+            });
+          if (drawn) return;
+        }
+        const step = options.moving ? Math.sin(options.phase) : 0;
+        const leftLeg = Math.round(step * 2);
+        const rightLeg = -leftLeg;
+        const mounted = options.unitType === 'Mounted Riders';
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.scale((options.facing ?? 1) * (options.isChild ? 0.76 : 1), options.isChild ? 0.76 : 1);
+        ctx.fillStyle = '#30382955';
+        ctx.beginPath();
+        ctx.ellipse(0, 1, mounted ? 9 : 5, 2, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (mounted) {
+          ctx.fillStyle = '#524437';
+          ctx.fillRect(-9, -9, 15, 6);
+          ctx.fillRect(4, -13, 6, 7);
+          ctx.fillRect(-7 + leftLeg, -5, 2, 5);
+          ctx.fillRect(4 + rightLeg, -5, 2, 5);
+          ctx.translate(0, -6);
+        } else {
+          ctx.fillStyle = '#393632';
+          ctx.fillRect(-4 + leftLeg, -5, 3, 5);
+          ctx.fillRect(1 + rightLeg, -5, 3, 5);
+        }
+        const soldier = options.job === 'warrior';
+        const coat = soldier ? '#7d827c' : '#8b795e';
+        ctx.fillStyle = '#3f392f';
+        ctx.fillRect(-5, -13, 10, 9);
+        ctx.fillStyle = coat;
+        ctx.fillRect(-4, -12, 8, 7);
+        ctx.fillStyle = options.clanColor;
+        ctx.fillRect(-3, -11, 2, 6);
+        ctx.fillStyle = '#b78d69';
+        ctx.fillRect(-3, -19, 7, 6);
+        ctx.fillStyle = soldier ? '#696f6a' : options.gender === 'F' ? '#574238' : '#654f3a';
+        ctx.fillRect(-4, -20, 7, 3);
+        ctx.fillRect(-4, -17, 2, 3);
+        if (soldier) {
+          ctx.fillStyle = '#544631';
+          const swing = options.attacking ? Math.round(Math.sin(options.phase) * 3) : 0;
+          ctx.fillRect(5 + swing, -16, 1, 13);
+          ctx.fillStyle = options.weaponTier > 1 ? '#d0c7aa' : '#a6aaa0';
+          ctx.fillRect(5 + swing, -17, 2, 3);
+        }
+        ctx.restore();
+      };
+
+      // 3. 16-bit pixel-art villagers walking smoothly across 2D isometric grid
+      const livingPeople = Object.values(w.people).filter((p) => p.alive);
+      const peopleAtDepth = new Map<number, { feet: number; paint: () => void }[]>();
+      const enlisted = new Set(w.armies.flatMap(army => army.warriorIds));
+
+      for (const person of livingPeople) {
+        if (enlisted.has(person.id)) continue;
+
+        const clan = w.clans[person.clanId];
+        if (!clan) continue;
+
+        const { motion: vp, gait } = animateWalker(visualPeopleRef.current, person.id, person.pos, now, movementMs);
+
+        if (!isVisible(vp.r, vp.c) || isIndoors(w, vp)) continue;
+        const distMoving = vp.moving;
+        const px = ORIGIN_X + (vp.c - vp.r) * HALF_W + 64;
+        const py = ORIGIN_Y + (vp.r + vp.c) * QUARTER_W + 96;
+
+        const depth = Math.max(0, Math.min(ROWS + COLS - 2, Math.floor(vp.r + vp.c + 0.5)));
+        const layer = peopleAtDepth.get(depth) ?? [];
+        peopleAtDepth.set(depth, layer);
+        layer.push({ feet: py, paint: () => {
+          const travelTile = w.grid[Math.round(vp.r)]?.[Math.round(vp.c)];
+          if (travelTile && isDeepWater(travelTile)) {
+            ctx.fillStyle = '#78350f';
+            ctx.beginPath();
+            ctx.ellipse(px, py + 3, 8, 3, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          const unit = person.job === 'warrior' ? getClanUnitType(w, clan) : undefined;
+          const atWork = !distMoving && !!person.workTile &&
+            Math.abs(person.workTile.r - person.pos.r) + Math.abs(person.workTile.c - person.pos.c) < 1.2;
+          const pose: StitchPose = distMoving
+            ? (vp.away ? 'back' : Math.sin(gait) > 0 ? 'walk1' : 'walk2')
+            : atWork && Math.sin(elapsed * 5 + person.id.length) > 0 ? 'work' : 'idle';
+          drawStylizedPerson(px, py, {
+            stitchRole: stitchRoleFor(person, unit),
+            pose,
+            clanColor: clan.color,
+            job: person.job,
+            gender: person.gender,
+            weaponTier: clan.weaponTier || 0,
+            unitType: unit,
+            isChild: person.age < 16,
+            moving: distMoving,
+            phase: gait,
+            facing: vp.facing,
+          });
+
+          if (person.id === followId || (sel?.kind === 'person' && sel.personId === person.id)) {
+            ctx.strokeStyle = '#fbbf24';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(px, py - 8, 12, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        } });
+      }
 
       // 1. Painter-sorted isometric tiles (terrain + buildings + palisades + bridges)
       for (let depth = 0; depth <= ROWS + COLS - 2; depth++) {
@@ -905,11 +1069,29 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           // Draw base terrain tile
           const clearing = (tile.clearingTask?.progress ?? 0) >= 65;
           const terrain = clearing ? 'grassland' : tile.terrain;
-          if (terrain === 'river' || terrain === 'lake' || terrain === 'coast' ||
-              terrain === 'forest' || terrain === 'mountains') {
+          const stitchGround = stitchTerrainArt(terrain, {
+            winter: w.season === 'Winter',
+            cleared: !!tile.clearingTask && (tile.clearingTask.progress ?? 0) >= 65,
+          });
+          if (terrain === 'river' || terrain === 'lake' || terrain === 'coast') {
+            drawWater(ox, oy, r, c);
+          } else if (stitchGround && drawStitchTile(ctx, stitchGround, ox, oy)) {
+            if (terrain === 'hills') {
+              // Hills share the grass art, shaded and ridged so they still read as high ground
+              drawDiamond(ox, oy);
+              ctx.fillStyle = 'rgba(110, 84, 36, 0.3)';
+              ctx.fill();
+              const v = (r * 17 + c * 31) % 5;
+              ctx.fillStyle = 'rgba(70, 58, 30, 0.55)';
+              ctx.fillRect(ox + 41 + v, oy + 93, 34, 3);
+              ctx.fillRect(ox + 50 + v, oy + 99, 30, 3);
+              ctx.fillStyle = 'rgba(214, 200, 140, 0.55)';
+              ctx.fillRect(ox + 41 + v, oy + 90, 34, 2);
+              ctx.fillRect(ox + 50 + v, oy + 96, 30, 2);
+            }
+          } else if (terrain === 'forest' || terrain === 'mountains') {
             const id = terrain === 'forest' ? (r % 4 === 0 ? 's22_forest_var2_silver_birch' : 's23_forest_var3_pine_cedar')
-              : terrain === 'mountains' ? (w.season === 'Winter' && c % 4 === 0 ? 's33_slope_var5_snow_moraine' : 'm37_highland_var3_edelweiss_crag')
-              : terrain === 'lake' && w.season === 'Winter' ? 'm14_frozen_tarn_lake' : tile.visualTileId;
+              : w.season === 'Winter' && c % 4 === 0 ? 's33_slope_var5_snow_moraine' : 'm37_highland_var3_edelweiss_crag';
             const art = imageCacheRef.current[id];
             if (art?.complete && art.naturalWidth) ctx.drawImage(art, ox, oy);
           } else {
@@ -1065,7 +1247,26 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               if (aIm && aIm.complete) bImg = aIm;
             }
 
-            if (b.stage === 'foundation') {
+            const stitchArt = b.breached ? null : stitchBuildingArt(b.type, b.stage);
+            if (b.type === 'wall' || b.type === 'gatehouse') {
+              drawDefence(b, ox, oy);
+            } else if (stitchArt && !isRiverBridge && drawStitchTile(ctx, stitchArt, ox, oy)) {
+              // Stitch building or construction-stage art drawn
+              if (bClan && b.type === 'longhouse' && b.stage === 'complete') {
+                const flutter = Math.sin(elapsed * 2 + r + c) * 0.6;
+                ctx.fillStyle = '#141312';
+                ctx.fillRect(ox + 89, oy + 14, 2.5, 18);
+                ctx.fillStyle = bClan.color;
+                ctx.beginPath();
+                ctx.moveTo(ox + 91, oy + 14);
+                ctx.lineTo(ox + 104, oy + 17 + flutter);
+                ctx.lineTo(ox + 91, oy + 22);
+                ctx.closePath();
+                ctx.fill();
+              }
+            } else if (b.type === 'watchtower') {
+              drawDefence(b, ox, oy);
+            } else if (b.stage === 'foundation') {
               // Stage 1: Compacted dirt pad, 4 wooden corner stakes, taut white guide strings, stone footings
               ctx.save();
               drawDiamond(ox, oy);
@@ -1163,10 +1364,10 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               ctx.fillRect(ox + 43, oy + 65, 42, 2);
             } else {
               // Stage 4: Complete building + wall tier stone upgrades + clan banner pennant
-              if (bImg && bImg.complete && !isRiverBridge && b.type !== 'wall' && !b.breached) {
+              if (bImg && bImg.complete && !isRiverBridge && !b.breached) {
                 ctx.drawImage(bImg, ox, oy);
               }
-              if (bClan && (b.type === 'longhouse' || b.type === 'gatehouse')) {
+              if (bClan && b.type === 'longhouse') {
                 const bx = ox + 78;
                 const by = oy + 52;
                 const flutter = Math.sin(elapsed * 2 + r + c) * 0.6;
@@ -1228,20 +1429,6 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             ctx.fillStyle = '#84cc16';
             ctx.fillRect(ox + 42, oy + 47, Math.round((44 * tile.clearingTask.progress) / 100), 5);
             ctx.restore();
-          }
-
-          if (tile.building?.stage === 'complete' && ['wall', 'gatehouse'].includes(tile.building.type)) {
-            const b = tile.building;
-            drawPalisadeEdge(ox + 128, oy + 96, ox, oy + 96, b.type === 'gatehouse',
-              w.clans[b.clanId]?.color, b.wallTier ?? 1, !!b.breached);
-          }
-
-          if (tile.building?.breached) {
-            const stone = (tile.building.wallTier ?? 1) > 1;
-            ctx.fillStyle = stone ? '#94a3b8' : '#92400e';
-            for (let k = 0; k < 7; k++) {
-              ctx.fillRect(ox + 40 + k * 7, oy + 95 + (k % 3) * 5, 6, 4);
-            }
           }
 
           // Creator Disaster visual effects (flames, flood foam, drought cracks, quake fissures)
@@ -1323,105 +1510,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             ctx.restore();
           }
         }
-      }
-
-      // Helper: shade hex color for 2-tone top-left cel shading
-      const drawStylizedPerson = (px: number, py: number, options: {
-        clanColor: string; job: string; gender: 'F' | 'M'; weaponTier: number;
-        unitType?: ArmyUnitType; isChild?: boolean; moving?: boolean; attacking?: boolean;
-        phase: number; facing?: number;
-      }) => {
-        const step = options.moving ? Math.sin(options.phase) : 0;
-        const leftLeg = Math.round(step * 2);
-        const rightLeg = -leftLeg;
-        const mounted = options.unitType === 'Mounted Riders';
-        ctx.save();
-        ctx.translate(px, py);
-        ctx.scale((options.facing ?? 1) * (options.isChild ? 0.76 : 1), options.isChild ? 0.76 : 1);
-        ctx.fillStyle = '#30382955';
-        ctx.beginPath();
-        ctx.ellipse(0, 1, mounted ? 9 : 5, 2, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        if (mounted) {
-          ctx.fillStyle = '#524437';
-          ctx.fillRect(-9, -9, 15, 6);
-          ctx.fillRect(4, -13, 6, 7);
-          ctx.fillRect(-7 + leftLeg, -5, 2, 5);
-          ctx.fillRect(4 + rightLeg, -5, 2, 5);
-          ctx.translate(0, -6);
-        } else {
-          ctx.fillStyle = '#393632';
-          ctx.fillRect(-4 + leftLeg, -5, 3, 5);
-          ctx.fillRect(1 + rightLeg, -5, 3, 5);
-        }
-        const soldier = options.job === 'warrior';
-        const coat = soldier ? '#7d827c' : '#8b795e';
-        ctx.fillStyle = '#3f392f';
-        ctx.fillRect(-5, -13, 10, 9);
-        ctx.fillStyle = coat;
-        ctx.fillRect(-4, -12, 8, 7);
-        ctx.fillStyle = options.clanColor;
-        ctx.fillRect(-3, -11, 2, 6);
-        ctx.fillStyle = '#b78d69';
-        ctx.fillRect(-3, -19, 7, 6);
-        ctx.fillStyle = soldier ? '#696f6a' : options.gender === 'F' ? '#574238' : '#654f3a';
-        ctx.fillRect(-4, -20, 7, 3);
-        ctx.fillRect(-4, -17, 2, 3);
-        if (soldier) {
-          ctx.fillStyle = '#544631';
-          const swing = options.attacking ? Math.round(Math.sin(options.phase) * 3) : 0;
-          ctx.fillRect(5 + swing, -16, 1, 13);
-          ctx.fillStyle = options.weaponTier > 1 ? '#d0c7aa' : '#a6aaa0';
-          ctx.fillRect(5 + swing, -17, 2, 3);
-        }
-        ctx.restore();
-      };
-
-      // 3. 16-bit pixel-art villagers walking smoothly across 2D isometric grid
-      const livingPeople = Object.values(w.people).filter((p) => p.alive);
-      livingPeople.sort((a, b) => (a.pos.r + a.pos.c) - (b.pos.r + b.pos.c));
-
-      for (const person of livingPeople) {
-        const inArmy = w.armies.some((a) => a.warriorIds.includes(person.id));
-        if (inArmy) continue;
-
-        const clan = w.clans[person.clanId];
-        if (!clan) continue;
-
-        const { motion: vp, gait } = animateWalker(visualPeopleRef.current, person.id, person.pos, now, movementMs);
-
-        if (!isVisible(vp.r, vp.c)) continue;
-        const distMoving = vp.moving;
-        const px = ORIGIN_X + (vp.c - vp.r) * HALF_W + 64;
-        const py = ORIGIN_Y + (vp.r + vp.c) * QUARTER_W + 86;
-
-        const travelTile = w.grid[Math.round(vp.r)]?.[Math.round(vp.c)];
-        if (travelTile && isDeepWater(travelTile)) {
-          ctx.fillStyle = '#78350f';
-          ctx.beginPath();
-          ctx.ellipse(px, py + 3, 8, 3, 0, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        drawStylizedPerson(px, py, {
-          clanColor: clan.color,
-          job: person.job,
-          gender: person.gender,
-          weaponTier: clan.weaponTier || 0,
-          unitType: person.job === 'warrior' ? getClanUnitType(w, clan) : undefined,
-          isChild: person.age < 16,
-          moving: distMoving,
-          phase: gait,
-          facing: vp.facing,
-        });
-
-        if (person.id === followId || (sel?.kind === 'person' && sel.personId === person.id)) {
-          ctx.strokeStyle = '#fbbf24';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(px, py - 8, 12, 0, Math.PI * 2);
-          ctx.stroke();
-        }
+        const walkers = peopleAtDepth.get(depth);
+        if (walkers) for (const walker of walkers.sort((a, b) => a.feet - b.feet)) walker.paint();
       }
 
       if (visualPeopleRef.current.size > livingPeople.length + 40) {
@@ -1445,8 +1535,18 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         const { motion: va, gait } = animateWalker(visualArmiesRef.current, army.id, army, now, movementMs);
 
         if (!isVisible(va.r, va.c)) continue;
-        const ax = ORIGIN_X + (va.c - va.r) * HALF_W + 64;
-        const ay = ORIGIN_Y + (va.r + va.c) * QUARTER_W + 76;
+        let scene = { r: va.r, c: va.c };
+        if (isIndoors(w, scene)) {
+          if (army.state !== 'fighting') continue;
+          const outside = [...NEIGHBOURS].reverse().map(([dr, dc]) => ({
+            r: army.r + dr, c: army.c + dc,
+          })).find(tile => !isIndoors(w, tile) &&
+            Number.isFinite(tileMoveCost(w, tile.r, tile.c, { moverClanId: army.clanId })));
+          if (!outside) continue;
+          scene = outside;
+        }
+        const ax = ORIGIN_X + (scene.c - scene.r) * HALF_W + 64;
+        const ay = ORIGIN_Y + (scene.r + scene.c) * QUARTER_W + 76;
         const isFighting = army.state === 'fighting' || !!army.siegeWall;
         const forces = isFighting ? getBattleForces(w, army) : undefined;
         const phase = army.battlePhase || 'clash';
@@ -1502,7 +1602,12 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             const flank = unit === 'Mounted Riders' && Math.abs(row) >= 1;
             const sx = x + side * rank * 7;
             const sy = y + row * (flank ? 9 : 6);
+            const fighting = isFighting && phase === 'clash';
+            const marching = va.moving || phase === 'clash';
+            const swing = Math.sin(elapsed * 9 + k * 0.8) > 0;
             drawStylizedPerson(sx, sy, {
+              stitchRole: stitchRoleFor(person, unit),
+              pose: fighting ? (swing ? 'work' : 'idle') : marching ? (swing ? 'walk1' : 'walk2') : 'idle',
               clanColor: color, job: 'warrior', gender: person.gender, weaponTier: gear, unitType: unit,
               moving: va.moving || phase === 'clash', attacking: isFighting && phase === 'clash',
               phase: isFighting ? elapsed * 12 + k * 0.47 : gait,
@@ -1511,6 +1616,12 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           });
         };
         drawFormation(army.warriorIds, ax + attOffsetX, ay + 10, army.unitType, clan.color, clan.weaponTier || 0, -1);
+        if (army.siegeWall && isFighting) {
+          // Battering ram rolled up to the wall being besieged
+          const ramX = ax + attOffsetX + (dxCenter - ax) * 0.45;
+          const ramY = ay + 14 + (dyCenter - ay) * 0.45;
+          drawStitchFrame(ctx, 'siege', 'ram', ramX, ramY, 0.42, dxCenter > ax);
+        }
 
         if (army.breachTile && w.totalDays - army.breachTile.day <= 1) {
           const point = cellToScreenWorld(army.breachTile.r, army.breachTile.c);

@@ -17,12 +17,43 @@ berserkers, wizards and cavalry have no mask, so the grey clan-neutral cloth the
 hooded archer, axe raiders the berserker, mounted riders the armoured lancer from the cavalry sheet.
 
 Walls: timber palisades and the gatehouse come from the grassless modular walls sheet; stone walls from the
-border-defences sheet with its grass plate erased. Walls being built show the trench and scaffold frames from the
+straight grassless stone-wall sheet, with the modular turret at corners. Walls being built show the trench and scaffold frames from the
 construction sheet; destroyed stone fortifications show the breached tower from the ruins sheet, and any other
 razed building its ruin. Roads are cobble decals cut from the roads sheet (grass and earth sides stripped), turned
-and mirrored to join neighbouring roads, bridges and gates. Mountains carry loose boulders from the sparse highland
-sheet; quarries and mines use its quarry pit and mine entrance. Sieges run the animated catapult, ram and ballista
+and mirrored to join neighbouring roads, bridges and gates. Mountains use the peaks sheet (granite peaks,
+snow-capped twin peaks in winter, iron-vein ridges on iron, the walkable pass sprite on passes); quarries and mines use
+the shallow/deep mines sheet. Houses grow with their town (thatch hut, cottage, timber townhouse, stone manor) and the
+clan seat becomes a great hall, then a stone castle. No building is drawn wider than one tile (1.2x for halls and
+castles). Map markers: carved posts on borders with rival clans, the clan banner over outposts, a gold frame under
+active battles and a war camp behind besiegers. Sieges run the animated catapult, ram and ballista
 rows; battles use the clash, arrow volley and blast rows of the battle effects sheet. Docks get a moored longship.
+
+## Town planning
+
+`src/sim/cityPlan.ts`. Rings count tiles from the town centre along either axis:
+- civic core (0-1): the clan seat on the centre, a paved plaza round it, temple and monument;
+- inner ring (2-3): houses, workshops, markets, smithy, tavern, healer, granary, barracks; each must front a street;
+- wall ring (4): walls, gatehouses and towers only; gatehouses stand where a main avenue meets the ring, and the wall
+  grows out from them as one connected ring (only from spare timber);
+- outer fields (5-8): farms on grassland or riverbanks, lumber camps by forest, mines and quarries, docks on water.
+
+Towns are founded with the plaza and two main avenues; roads must join the street network. Town centres stay at least
+12 tiles apart. Quarries and mines only go on mountains (with a face workers can reach) or rocky hills (hills holding
+stone, iron or gold). Mountains are impassable except at the one or two passes world generation opens.
+
+## Eras, growth and speed
+
+Each clan earns its era (`src/sim/eras.ts`), shown in its panel: Settlement, then Town & Craft once a settlement is a
+Village (quarries, mines, smithy, market, workshop, tavern, temple, gatehouses, stone walls), then Kingdom & Siege for
+a Town with a smithy (monuments, the highest walls, cavalry, siege engines), then High & Arcane for a City with a temple
+or monument (no extra buildings yet).
+
+People are only born into households: births and new towns need safe food stores and a seasonal surplus (or a year of
+food laid by) (`src/sim/growth.ts`). Speeds: Pause, Slow Burn (1 year per 15 minutes), Steady (2 minutes), Brisk
+(15 seconds), Rush (about 1.5 seconds); the clock catches up on real time, so slow frames do not slow the year.
+
+Armies draw in formation (`src/engine/formations.ts`): a two-rank phalanx for infantry, a staggered arc for archers, a
+V-wedge for cavalry, loosening into duels on contact.
 
 ## Ambient life
 

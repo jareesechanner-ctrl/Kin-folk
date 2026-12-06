@@ -1,3 +1,4 @@
+import { ERA_NAMES, eraOf } from '../sim/eras';
 import { tileMoveCost } from '../sim/pathfinding';
 import React, { useState } from 'react';
 import { Axe, Eye, EyeOff, Heart, Shield, Sparkles, Swords, X } from 'lucide-react';
@@ -340,6 +341,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       ) : (
                         <span className="text-stone-400">None</span>
                       )}
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-500">Era</span>
+                      <span className="font-semibold text-stone-800">{eraOf(clan)} · {ERA_NAMES[eraOf(clan)]}</span>
                     </div>
                     <div className="flex justify-between font-mono tabular-nums">
                       <span className="text-stone-500 font-sans">Population / Beds</span>

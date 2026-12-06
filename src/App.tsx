@@ -1,4 +1,4 @@
-import { tickPlan } from './sim/constants';
+import { MAX_DAYS_PER_TICK, tickPlan, TIME_SPEEDS } from './sim/constants';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Crown, PanelLeftOpen, PanelRightOpen, Swords } from 'lucide-react';
 import { BattleWatchPanel } from './components/BattleWatchPanel';
@@ -144,10 +144,21 @@ export default function App() {
   // Simulation loop: Slow Burn, Steady, Brisk or Rush (several days per tick at the fastest speeds)
   useEffect(() => {
     if (!watching && (showingVictory || speed === 0 || activeBattleReportId)) return;
-    const { intervalMs, daysPerTick } = tickPlan(watching ? 'watch' : (speed as Exclude<TimeSpeed, 0>));
+    const pace = watching ? 'watch' : (speed as Exclude<TimeSpeed, 0>);
+    const { intervalMs } = tickPlan(pace);
+    const msPerDay = TIME_SPEEDS[pace].msPerDay;
+    // Days owed are measured against real time, so a slow frame is caught up on the next tick
+    let last = performance.now();
+    let owed = 0;
     const timer = window.setInterval(() => {
+      const now = performance.now();
+      owed = Math.min(owed + (now - last) / msPerDay, MAX_DAYS_PER_TICK);
+      last = now;
+      const days = Math.floor(owed);
+      if (days < 1) return;
+      owed -= days;
       const next = structuredClone(worldRef.current);
-      for (let d = 0; d < daysPerTick; d++) stepDay(next);
+      for (let d = 0; d < days; d++) stepDay(next);
       setWorld(next);
     }, intervalMs);
 

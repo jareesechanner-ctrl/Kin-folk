@@ -31,12 +31,14 @@ import {
   drawMountainPeak,
   drawDockBoat,
   drawAmbient,
+  drawMarker,
   stitchRoleFor,
   StitchPose,
   StitchRole,
   stitchTerrainProp,
 } from '../engine/stitchSprites';
 import { formationSlots } from '../engine/formations';
+import { canFieldSiegeEngines } from '../sim/eras';
 import { herdFor, roadTours, shipFor, vehiclesOnRoads, wander, wildAnimalFor, type Vehicle } from '../engine/ambient';
 import { BUILDINGS, MIN_TICK_MS, RESOURCE_INFO, TIME_SPEEDS, WALL_TIERS, TERRAIN_INFO } from '../sim/constants';
 import { getRelation } from '../sim/diplomacy';
@@ -1526,6 +1528,18 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           // Roads cut through forest keep one or two edge trees standing beside them
           if (roadInForest) drawRoadFlankTrees(ctx, tile, ox, oy);
 
+          // Territory markers: carved posts along borders with rival clans, the clan banner over each outpost
+          if (!tile.building && tile.ownerClanId && TERRAIN_INFO[tile.terrain].passable && !['river', 'lake'].includes(tile.terrain)) {
+            const rivalEdge = [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dr, dc]) => {
+              const o = w.grid[r + dr]?.[c + dc]?.ownerClanId;
+              return !!o && o !== tile.ownerClanId;
+            });
+            if (rivalEdge && ((r * 7 + c * 13) % 3 === 0)) drawMarker(ctx, 'border_post', ox + 64, oy + 100, 0.3);
+          }
+          const outpost = Object.values(w.settlements).find((s) => !s.isCapital && s.centerR === r && s.centerC === c);
+          const outpostClan = outpost && w.clans[outpost.clanId];
+          if (outpostClan) drawMarker(ctx, 'banner', ox + 26, oy + 104, 0.42, outpostClan.color);
+
           // Ambient life: wildlife in the woods, herds beside farms, longships on open water, carts on roads
           {
             const cx = ox + 64, cy = oy + 96;
@@ -1763,11 +1777,23 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             });
           });
         };
+        // Gold marker frame on the ground under an active battle
+        if (isFighting) drawMarker(ctx, 'marker_frame', ax, ay + 20, 0.9, undefined, 0.55 + Math.sin(elapsed * 3) * 0.25);
+        // Siege: the attackers' war camp pitched a tile back from the walls
+        if (isFighting && (army.mission === 'siege' || army.siegeWall)) {
+          const back = wallPoint ? Math.hypot(dxCenter - ax, dyCenter - ay) || 1 : 1;
+          const cx = wallPoint ? ax - ((dxCenter - ax) / back) * 70 : ax - 56;
+          const cy = wallPoint ? ay + 20 - ((dyCenter - ay) / back) * 35 : ay + 34;
+          drawMarker(ctx, 'war_camp', cx, cy, 0.75, undefined, 1, cx > ax);
+          drawMarker(ctx, 'banner', cx + 22, cy + 4, 0.32, clan.color);
+        }
         const sieging = !!army.siegeWall && isFighting;
+        // Siege engines only for clans in the Kingdom & Siege era; earlier armies storm the walls on foot
+        const engines = sieging && canFieldSiegeEngines(clan);
         const towardWall = dxCenter > ax;
         // Catapult cycle: wind, release, recover (about 2.4 s); the boulder lands on the wall at release
         const throwT = (elapsed / 2.4 + army.r * 0.13) % 1;
-        if (sieging) {
+        if (engines) {
           const back = towardWall ? -1 : 1;
           if (!drawStitchAnim(ctx, 'siege6', 'catapult', throwT, ax + attOffsetX + back * 32, ay + 2, 0.75, towardWall)) {
             drawStitchSiege(ctx, 'trebuchet', ax + attOffsetX + back * 30, ay + 2, 0.5, towardWall);
@@ -1778,7 +1804,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           }
         }
         drawFormation(army.warriorIds, ax + attOffsetX, ay + 10, army.unitType, clan.color, clan.weaponTier || 0, -1);
-        if (sieging) {
+        if (engines) {
           // Battering ram rolled up to the wall, and a siege tower pushed against it beside the ram
           const ramX = ax + attOffsetX + (dxCenter - ax) * 0.45;
           const ramY = ay + 14 + (dyCenter - ay) * 0.45;

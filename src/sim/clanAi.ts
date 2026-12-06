@@ -494,7 +494,7 @@ function findBuildSpot(
     for (let dc = -TOWN_REACH; dc <= TOWN_REACH; dc++) {
       const r = settlement.centerR + dr;
       const c = settlement.centerC + dc;
-      const res = canPlaceBuilding(world, r, c, type, clanId, preferBorder && (type === 'wall' || type === 'watchtower' || type === 'gatehouse'));
+      const res = canPlaceBuilding(world, r, c, type, clanId);
       if (!res.ok) continue;
       const tile = world.grid[r][c];
       let score = 10 - Math.hypot(dr, dc);

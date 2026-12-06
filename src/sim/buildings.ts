@@ -1,3 +1,4 @@
+import { eraProblem, maxWallTier, updateClanEras } from './eras';
 import { zoningProblem } from './cityPlan';
 import { extractionSiteProblem } from './terrainRules';
 import { blocksTileEditing, findGridPath, NEIGHBOURS, tileMoveCost } from './pathfinding';
@@ -94,6 +95,9 @@ export function canPlaceBuilding(
     };
   }
 
+  const era = ignoreStageLock ? null : eraProblem(world.clans[clanId] ?? {}, type);
+  if (era) return { ok: false, reason: era };
+
   const zoning = zoningProblem(world, r, c, type, clanId);
   if (zoning) return { ok: false, reason: zoning };
 
@@ -175,6 +179,8 @@ export function canUpgradeWall(
   const currTier = b.wallTier || 1;
   if (b.hp < b.maxHp || b.breached) return { ok: false, reason: 'Builders must finish repairs before upgrading' };
   if (currTier >= (b.type === 'wall' ? 3 : 2)) return { ok: false, reason: 'Maximum fortification tier' };
+  const owner = world.clans[b.clanId];
+  if (owner && currTier >= maxWallTier(owner)) return { ok: false, reason: 'Stone walls need a later era' };
   const nextTier = (currTier + 1) as 2 | 3;
   if (!free) {
     const clan = world.clans[b.clanId];
@@ -317,6 +323,7 @@ export function updateSettlementStages(world: WorldState) {
       s.stage = nextStage;
     }
   }
+  updateClanEras(world);
 }
 
 export function updateTerritory(world: WorldState) {

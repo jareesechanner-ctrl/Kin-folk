@@ -30,6 +30,8 @@ export const PLAYER_SPEEDS = ['slow', 'steady', 'brisk', 'rush'] as const;
 
 /** The browser can't redraw faster than this, so faster speeds step several days per tick. */
 export const MIN_TICK_MS = 60;
+/** Cap on catch-up after a slow frame or a backgrounded tab (a season at most). */
+export const MAX_DAYS_PER_TICK = 30;
 export function tickPlan(speed: Exclude<TimeSpeed, 0>): { intervalMs: number; daysPerTick: number } {
   const msPerDay = TIME_SPEEDS[speed].msPerDay;
   const intervalMs = Math.max(msPerDay, MIN_TICK_MS);

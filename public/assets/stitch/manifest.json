@@ -2503,6 +2503,44 @@
    }
   }
  },
+ "markers": {
+  "image": "/assets/stitch/markers.png",
+  "kind": "iso",
+  "frames": {
+   "banner": {
+    "x": 0,
+    "y": 0,
+    "w": 165,
+    "h": 188,
+    "ax": 65.2,
+    "ay": 150.1
+   },
+   "border_post": {
+    "x": 167,
+    "y": 0,
+    "w": 131,
+    "h": 164,
+    "ax": 65.9,
+    "ay": 107.2
+   },
+   "marker_frame": {
+    "x": 300,
+    "y": 0,
+    "w": 128,
+    "h": 80,
+    "ax": 64.0,
+    "ay": 36.4
+   },
+   "war_camp": {
+    "x": 430,
+    "y": 0,
+    "w": 131,
+    "h": 78,
+    "ax": 65.3,
+    "ay": 38.2
+   }
+  }
+ },
  "wild": {
   "image": "/assets/stitch/wild.png",
   "kind": "unit",

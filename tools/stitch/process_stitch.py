@@ -125,6 +125,10 @@ SHEETS = [
     # Late-era people: engineer, rifleman, scholar (6 columns like the villager sheet)
     dict(src='modern_era_units_6x3_clan_neutral', id='modern', kind='char', key='magenta', cols=6, rows=3,
          names=['engineer', 'rifleman', 'scholar'], height=72),
+    # Map markers: a clan banner (grey cloth takes the clan colour), a carved border post, the gold battle marker
+    # frame and a war camp (tent, fire, logs)
+    dict(src='map_markers_banners_camp_chroma_key', id='markers', kind='iso', key='green', cols=2, rows=2,
+         names=['banner', 'border_post', 'marker_frame', 'war_camp']),
     # Ambient life. Animals and vehicles are stored at twice their on-map size and drawn at half scale.
     dict(src='wild_animals_6x3_animated_stag_boar_wolf', id='wild', kind='unit', key='magenta', cols=6, rows=3,
          height=48, names=[f'{n}{i}' for n in ('stag', 'boar', 'wolf') for i in range(1, 7)]),

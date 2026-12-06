@@ -553,3 +553,27 @@ export function drawAmbient(
   const i = moving || !(kind in GRAZE_FRAME) ? walk[Math.floor(t * 7) % walk.length] : GRAZE_FRAME[kind];
   return drawStitchFrame(ctx, sheet, `${kind}${i}`, x, y, scale, flip);
 }
+
+/**
+ * Markers from the map-markers sheet, anchored on the ground at (x, y): a clan banner whose grey cloth
+ * takes the clan colour, a carved border post, the gold battle-marker frame and a war camp.
+ */
+export function drawMarker(
+  ctx: CanvasRenderingContext2D, name: 'banner' | 'border_post' | 'marker_frame' | 'war_camp',
+  x: number, y: number, scale = 1, color?: string, alpha = 1, flip = false,
+): boolean {
+  const f = frameOf('markers', name);
+  if (!f) return false;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  drawStitchFrame(ctx, 'markers', name, x, y, scale, flip);
+  const layer = color ? clanLayer('markers', name, color) : null;
+  if (layer) {
+    ctx.translate(x, y);
+    if (flip) ctx.scale(-1, 1);
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.drawImage(layer, -f.ax * scale, -f.ay * scale, f.w * scale, f.h * scale);
+  }
+  ctx.restore();
+  return true;
+}

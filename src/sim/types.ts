@@ -316,6 +316,8 @@ export interface Clan {
   seasonFood?: { produced: number; eaten: number };
   /** Last season's food produced minus eaten. */
   lastSeasonSurplus?: number;
+  /** Era of civilisation earned so far (1-4); see eras.ts. */
+  era?: 1 | 2 | 3 | 4;
   yearlyStats: YearlyClanStat[];
   weaponTier: number; // 0..3
   weaponProgress: number; // 0..100

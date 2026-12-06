@@ -45,7 +45,7 @@ test('carts loop a road network one neighbouring tile at a time', () => {
   for (let i = 1; i < tour.length; i++) {
     assert.equal(Math.abs(tour[i].r - tour[i - 1].r) + Math.abs(tour[i].c - tour[i - 1].c), 1);
   }
-  for (const t of [0, 3.3, 17.9]) {
+  for (const t of [-0.016, 0, 3.3, 17.9, NaN]) {
     for (const v of vehiclesOnRoads(tours, t)) assert.equal(g[v.tileR][v.tileC].building?.type, 'road');
   }
 });

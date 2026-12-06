@@ -1,3 +1,4 @@
+import { canFieldCavalry } from './eras';
 import { BUILDINGS, SEASON_EFFECTS, TERRAIN_INFO, WALL_TIERS, WEAPON_TIERS } from './constants';
 import { updateSettlementStages, updateTerritory } from './buildings';
 import { adjustRelationReason, getDiplomaticLabel, getRelation, makePeace } from './diplomacy';
@@ -29,7 +30,8 @@ export function getClanUnitType(world: WorldState, clan: Clan): ArmyUnitType {
     }
   }
   if (way === 'Smiths' || (hasSmithy && clan.stockpile.iron >= 12)) return 'Armoured Warriors';
-  if (way === 'Herders') return 'Mounted Riders';
+  // Cavalry belongs to the Kingdom & Siege era; until then herders fight as spear levies
+  if (way === 'Herders' && canFieldCavalry(clan)) return 'Mounted Riders';
   if (way === 'Seafarers') return 'Axe Raiders';
   if (way === 'Hunters' || hasWatchtower) return 'Archers';
   return 'Spear Levy';

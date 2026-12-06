@@ -56,7 +56,7 @@ export function shipFor(tile: Grid[number][number]): boolean {
  * tile centre, the axis of travel and whether the animal is moving.
  */
 export function wander(r: number, c: number, t: number, period = 14, reach = 0.28) {
-  const p = (t / period + ambientHash(r, c, 6)) % 1;
+  const p = ((((t / period + ambientHash(r, c, 6)) % 1) + 1) % 1) || 0;
   const alongC = ambientHash(r, c, 8) < 0.5;
   let u: number;
   let moving = true;
@@ -121,7 +121,8 @@ export function vehiclesOnRoads(tours: { r: number; c: number }[][], t: number):
     for (let k = 0; k < count; k++) {
       const kind: VehicleKind = (k + ti) % 2 ? 'oxwagon' : 'handcart';
       const speed = kind === 'oxwagon' ? 0.32 : 0.45;
-      const s = (t * speed + (k * len) / count + ti * 1.7) % len;
+      // Wrap into [0, len) even for a negative clock (the first animation frame can start just before zero)
+      const s = ((((t * speed + (k * len) / count + ti * 1.7) % len) + len) % len) || 0;
       const i = Math.floor(s);
       const f = s - i;
       const a = tour[i], b = tour[i + 1];

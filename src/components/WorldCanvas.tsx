@@ -17,13 +17,18 @@ import {
   drawStitchRider,
   drawForestStage,
   drawStitchDefence,
+  drawRoadDecal,
   drawStitchSiege,
+  drawStitchAnim,
   drawRoadFlankTrees,
   drawStitchProp,
   drawStitchTile,
   isStitchReady,
   loadStitchSprites,
   stitchBuildingArt,
+  stitchRuinArt,
+  drawMountainRocks,
+  drawDockBoat,
   stitchRoleFor,
   StitchPose,
   StitchRole,
@@ -849,6 +854,26 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           }
         };
 
+        {
+          const linked = (dr: number, dc: number) => {
+            const t = w.grid[b.r + dr]?.[b.c + dc]?.building;
+            return !!t && (t.type === 'wall' || t.type === 'gatehouse' || t.type === 'watchtower');
+          };
+          const alongR = linked(-1, 0) || linked(1, 0);
+          const alongC = linked(0, -1) || linked(0, 1);
+          const axis = alongR && alongC ? 'corner' : alongC ? 'c' : 'r';
+          // Destroyed stone fortifications become the breached tower and fallen masonry from the ruins sheet;
+          // a broken timber palisade keeps its two standing ends
+          if (b.breached && (b.type !== 'wall' || tier >= 2) &&
+              drawStitchTile(ctx, stitchRuinArt('gatehouse', b.r, b.c), ox, oy)) return;
+          // Trench and scaffolding stages come from the construction sheet
+          if (!b.breached && (b.stage === 'foundation' || b.stage === 'framing') &&
+              drawStitchTile(ctx, ['construction', b.stage], ox, oy)) return;
+          if (b.type === 'wall' || b.type === 'gatehouse') {
+            const alpha = b.stage === 'finishing' && !b.breached ? 0.85 : 1;
+            if (drawStitchDefence(ctx, b.type, tier, axis, ox, oy, alpha, b.breached)) return;
+          }
+        }
         if (b.breached) {
           for (const [r, c, h] of [[-.17, -.29, 6], [0, -.09, 3], [.08, .10, 4], [.02, .28, 6]]) {
             block(r, c, .12, .12, h);
@@ -858,17 +883,6 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         if (b.stage === 'foundation') {
           block(-.18, -.36, .72, .31, 3, 0, stone);
           return;
-        }
-        if (b.type === 'wall' || b.type === 'gatehouse') {
-          const linked = (dr: number, dc: number) => {
-            const t = w.grid[b.r + dr]?.[b.c + dc]?.building;
-            return !!t && (t.type === 'wall' || t.type === 'gatehouse' || t.type === 'watchtower');
-          };
-          const alongR = linked(-1, 0) || linked(1, 0);
-          const alongC = linked(0, -1) || linked(0, 1);
-          const axis = alongR && alongC ? 'corner' : alongC ? 'c' : 'r';
-          const alpha = b.stage === 'complete' ? 1 : b.stage === 'finishing' ? 0.85 : 0.6;
-          if (drawStitchDefence(ctx, b.type, tier, axis, ox, oy, alpha)) return;
         }
         const scale = b.stage === 'framing' ? .48 : b.stage === 'finishing' ? .78 : 1;
         if (b.type === 'watchtower') {
@@ -1182,6 +1196,20 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           const stamped = (!!prop && isStitchReady('props')) || regrowth;
           if (terrain === 'river' || terrain === 'lake' || terrain === 'coast') {
             drawWater(ox, oy, r, c);
+            // Fishing boat moored beside a finished dock (one per dock, on its first open water neighbour)
+            if (!tile.building) {
+              const order = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+              const moored = order.some(([dr, dc]) => {
+                const dock = w.grid[r - dr]?.[c - dc];
+                if (dock?.building?.type !== 'docks' || dock.building.stage !== 'complete') return false;
+                const first = order.find(([er, ec]) => {
+                  const t = w.grid[dock.r + er]?.[dock.c + ec];
+                  return !!t && !t.building && ['river', 'lake', 'coast'].includes(t.terrain);
+                });
+                return !!first && first[0] === dr && first[1] === dc;
+              });
+              if (moored) drawDockBoat(ctx, r, c, ox, oy, elapsed);
+            }
           } else if (!stamped && (terrain === 'forest' || terrain === 'mountains')) {
             const id = terrain === 'forest' ? (r % 4 === 0 ? 's22_forest_var2_silver_birch' : 's23_forest_var3_pine_cedar')
               : w.season === 'Winter' && c % 4 === 0 ? 's33_slope_var5_snow_moraine' : 'm37_highland_var3_edelweiss_crag';
@@ -1194,9 +1222,11 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               const builtOver = !!tile.building && (tile.forestStage ?? 3) <= 2;
               if (!roadInForest && !builtOver) drawForestStage(ctx, tile, ox, oy);
             } else if (stamped) {
-              drawStitchProp(ctx, prop!, ox, oy, {
-                plainRock: terrain === 'mountains' && !['stone', 'iron', 'gold'].includes(tile.resource ?? ''),
-              });
+              const ore = ['stone', 'iron', 'gold'].includes(tile.resource ?? '');
+              // Mountains: loose boulders from the sparse highland sheet instead of a solid rock block
+              if (!(terrain === 'mountains' && drawMountainRocks(ctx, r, c, ox, oy, ore))) {
+                drawStitchProp(ctx, prop!, ox, oy, { plainRock: terrain === 'mountains' && !ore });
+              }
             }
           }
 
@@ -1323,9 +1353,14 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               if (aIm && aIm.complete) bImg = aIm;
             }
 
-            const stitchArt = b.breached ? null : stitchBuildingArt(b.type, b.stage);
+            const stitchArt = b.breached ? stitchRuinArt(b.type, r, c) : stitchBuildingArt(b.type, b.stage);
+            const roadLinks = () => ([[-1, 0, 'dr-1'], [1, 0, 'dr+1'], [0, -1, 'dc-1'], [0, 1, 'dc+1']] as const)
+              .filter(([dr, dc]) => ['road', 'bridge', 'gatehouse'].includes(w.grid[r + dr]?.[c + dc]?.building?.type ?? ''))
+              .map(([, , k]) => k as string);
             if (b.type === 'wall' || b.type === 'gatehouse') {
               drawDefence(b, ox, oy);
+            } else if (b.type === 'road' && b.stage === 'complete' && !b.breached && drawRoadDecal(ctx, roadLinks(), ox, oy)) {
+              // Cobble road decal from the roads sheet, turned to join its neighbours
             } else if (stitchArt && !isRiverBridge && drawStitchTile(ctx, stitchArt, ox, oy)) {
               // Stitch building or construction-stage art drawn
               if (bClan && b.type === 'longhouse' && b.stage === 'complete') {
@@ -1643,19 +1678,15 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               const prevX = tx0 + (ax - tx0) * prevProg;
               const prevY = ty0 + (ay - ty0) * prevProg - Math.sin(prevProg * Math.PI) * 34;
 
-              // Crisp white pixel arrow trail
-              ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
-              ctx.lineWidth = 1.8;
-              ctx.beginPath();
-              ctx.moveTo(prevX, prevY);
-              ctx.lineTo(curX, curY);
-              ctx.stroke();
-
-              ctx.fillStyle = '#141312';
-              ctx.fillRect(curX - 1.5, curY - 1.5, 3, 3);
-              if (prog > 0.92) {
-                ctx.fillStyle = '#ffffff';
-                ctx.fillRect(ax - 3, ay - 5, 5, 5);
+              // Arrow volley in flight, then the impact burst (battle effects sheet)
+              const flipArrow = curX < prevX;
+              if (prog < 0.85) {
+                if (!drawStitchAnim(ctx, 'vfx', 'arrows', 0.2 + prog * 0.2, curX, curY, 0.45, flipArrow)) {
+                  ctx.fillStyle = '#141312';
+                  ctx.fillRect(curX - 1.5, curY - 1.5, 3, 3);
+                }
+              } else {
+                drawStitchAnim(ctx, 'vfx', 'arrows', 0.5 + (prog - 0.85) * 3.3, ax, ay - 6, 0.5, flipArrow);
               }
             }
           }
@@ -1695,10 +1726,17 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         };
         const sieging = !!army.siegeWall && isFighting;
         const towardWall = dxCenter > ax;
+        // Catapult cycle: wind, release, recover (about 2.4 s); the boulder lands on the wall at release
+        const throwT = (elapsed / 2.4 + army.r * 0.13) % 1;
         if (sieging) {
-          // Trebuchet set up behind the attacking line, lobbing at the wall
           const back = towardWall ? -1 : 1;
-          drawStitchSiege(ctx, 'trebuchet', ax + attOffsetX + back * 30, ay + 2, 0.5, towardWall);
+          if (!drawStitchAnim(ctx, 'siege6', 'catapult', throwT, ax + attOffsetX + back * 32, ay + 2, 0.75, towardWall)) {
+            drawStitchSiege(ctx, 'trebuchet', ax + attOffsetX + back * 30, ay + 2, 0.5, towardWall);
+          }
+          if (army.warriorIds.length >= 6) {
+            drawStitchAnim(ctx, 'siege6', 'ballista', (elapsed / 1.8 + 0.4) % 1,
+              ax + attOffsetX + back * 24, ay + 18, 0.6, towardWall);
+          }
         }
         drawFormation(army.warriorIds, ax + attOffsetX, ay + 10, army.unitType, clan.color, clan.weaponTier || 0, -1);
         if (sieging) {
@@ -1706,16 +1744,22 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           const ramX = ax + attOffsetX + (dxCenter - ax) * 0.45;
           const ramY = ay + 14 + (dyCenter - ay) * 0.45;
           drawStitchSiege(ctx, 'siege_tower', ax + (dxCenter - ax) * 0.62 - 14, ay + 4 + (dyCenter - ay) * 0.62, 0.55, towardWall);
-          drawStitchSiege(ctx, 'ram', ramX, ramY, 0.42, towardWall);
+          if (!drawStitchAnim(ctx, 'siege6', 'ram', elapsed / 1.2, ramX, ramY, 0.6, towardWall)) {
+            drawStitchSiege(ctx, 'ram', ramX, ramY, 0.42, towardWall);
+          }
+          // Boulder strikes on the wall while the catapult recovers
+          if (throwT > 0.5) drawStitchAnim(ctx, 'vfx', 'blast', (throwT - 0.5) * 2, dxCenter, dyCenter - 4, 0.7);
         }
 
         if (army.breachTile && w.totalDays - army.breachTile.day <= 1) {
           const point = cellToScreenWorld(army.breachTile.r, army.breachTile.c);
-          for (let chip = 0; chip < 5; chip++) {
-            const t = (elapsed * 1.2 + chip * 0.15) % 1;
-            ctx.fillStyle = chip % 2 ? '#94a3b8' : '#92400e';
-            ctx.fillRect(point.ox + 64 + (chip - 2) * 12 * t,
-              point.oy + 90 - Math.sin(t * Math.PI) * 20, 4, 3);
+          if (!drawStitchAnim(ctx, 'vfx', 'blast', elapsed * 0.8, point.ox + 64, point.oy + 82, 0.9)) {
+            for (let chip = 0; chip < 5; chip++) {
+              const t = (elapsed * 1.2 + chip * 0.15) % 1;
+              ctx.fillStyle = chip % 2 ? '#94a3b8' : '#92400e';
+              ctx.fillRect(point.ox + 64 + (chip - 2) * 12 * t,
+                point.oy + 90 - Math.sin(t * Math.PI) * 20, 4, 3);
+            }
           }
         }
         if (army.battleStormDays) {
@@ -1787,25 +1831,29 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               const prevY = ay - 12 - Math.sin(pPrev * Math.PI) * 22 + (s % 2) * 3;
               const dirArrow = fromLeft ? 1 : -1;
 
-              // White pixel trail
-              ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-              ctx.lineWidth = 1.6;
-              ctx.beginPath();
-              ctx.moveTo(prevX, prevY);
-              ctx.lineTo(arcX, arcY);
-              ctx.stroke();
-
-              ctx.fillStyle = '#141312';
-              ctx.fillRect(arcX + dirArrow - 1, arcY - 1, 2.5, 2.5);
-              if (sp > 0.93 && army.volleyHits?.some(hit => hit.side === (fromLeft ? 'attacker' : 'defender'))) {
-                ctx.fillStyle = 'rgba(255,255,255,0.85)';
-                ctx.fillRect(endX - 3, ay - 8, 6, 6);
+              // Arrow volley sprite in flight; impact burst where it lands on a hit
+              const hitLands = sp > 0.85 && army.volleyHits?.some(hit => hit.side === (fromLeft ? 'attacker' : 'defender'));
+              if (hitLands) {
+                drawStitchAnim(ctx, 'vfx', 'arrows', 0.5 + (sp - 0.85) * 3.3, endX, ay - 8, 0.45, dirArrow < 0);
+              } else if (!drawStitchAnim(ctx, 'vfx', 'arrows', 0.2 + sp * 0.2, arcX, arcY, 0.4, dirArrow < 0)) {
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+                ctx.lineWidth = 1.6;
+                ctx.beginPath();
+                ctx.moveTo(prevX, prevY);
+                ctx.lineTo(arcX, arcY);
+                ctx.stroke();
               }
             }
           }
 
           // Phase 3 (Clash & Breach): Crossed swords, sparks, dust puffs, and wall breach rubble
-          if (phase === 'clash') {
+          const clashX = wallPoint ? dxCenter : ax;
+          const clashY = (wallPoint ? dyCenter : ay) - 6;
+          if (phase === 'clash' && drawStitchAnim(ctx, 'vfx', 'clash', elapsed * 1.6, clashX, clashY, 0.75)) {
+            // Sword-clash sparks and dust ring (a second burst offset in time along the line)
+            drawStitchAnim(ctx, 'vfx', 'clash', elapsed * 1.6 + 0.5, clashX + 10, clashY + 6, 0.55);
+            if (army.breachedWall) drawStitchAnim(ctx, 'vfx', 'blast', elapsed * 1.1, dxCenter, dyCenter - 4, 0.6);
+          } else if (phase === 'clash') {
             for (let dp = 0; dp < 4; dp++) {
               const dustP = (elapsed * 1.8 + dp * 0.25) % 1;
               ctx.fillStyle = `rgba(214, 211, 209, ${(1 - dustP) * 0.55})`;

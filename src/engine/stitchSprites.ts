@@ -3,7 +3,7 @@
 import { forestStageOf, roadFlankTrees } from '../sim/forest';
 import type { ArmyUnitType, BuildingType, ConstructionStage, Person, TerrainType, TileData } from '../sim/types';
 
-interface Frame { x: number; y: number; w: number; h: number; ax: number; ay: number }
+interface Frame { x: number; y: number; w: number; h: number; ax: number; ay: number; links?: string[] }
 interface Sheet { image: string; kind: 'char' | 'mask' | 'iso' | 'prop'; frames: Record<string, Frame> }
 type Manifest = Record<string, Sheet>;
 
@@ -44,36 +44,68 @@ function frameOf(sheetId: string, name: string): Frame | null {
 /** Draw a frame with its anchor at (x, y). Returns false when the art is not available. */
 export function drawStitchFrame(
   ctx: CanvasRenderingContext2D, sheetId: string, name: string, x: number, y: number,
-  scale = 1, flip = false,
+  scale = 1, flip = false, flipY = false,
 ): boolean {
   const f = frameOf(sheetId, name);
   if (!f) return false;
   ctx.save();
   ctx.translate(x, y);
-  if (flip) ctx.scale(-1, 1);
+  if (flip || flipY) ctx.scale(flip ? -1 : 1, flipY ? -1 : 1);
   ctx.drawImage(images[sheetId], f.x, f.y, f.w, f.h, -f.ax * scale, -f.ay * scale, f.w * scale, f.h * scale);
   ctx.restore();
   return true;
 }
 
-/** Clan-coloured copy of a tint-mask frame: white garment = clan colour, grey = shaded. */
-function tintedMask(maskSheet: string, name: string, color: string): HTMLCanvasElement | null {
-  const key = `${maskSheet}|${name}|${color}`;
+function hexRgb(color: string): [number, number, number] {
+  const h = color.replace('#', '');
+  const v = h.length === 3 ? h.split('').map((x) => x + x).join('') : h.slice(0, 6);
+  return [parseInt(v.slice(0, 2), 16), parseInt(v.slice(2, 4), 16), parseInt(v.slice(4, 6), 16)];
+}
+
+/**
+ * Clan-coloured layer for a sprite frame. It keeps the sprite's own light and shade (folds, armour plates)
+ * and only recolours the clothing: the pixels marked by the tint-mask sheet where there is one, otherwise the
+ * grey "clan-neutral" cloth the sheets are drawn in (low saturation, mid tones).
+ */
+function clanLayer(sheet: string, name: string, color: string): HTMLCanvasElement | null {
+  const mask = MASK_FOR[sheet];
+  const useMask = !!mask && ready(mask);
+  const key = `${sheet}|${name}|${color}|${useMask}`;
   const hit = tintCache.get(key);
   if (hit) return hit;
-  const f = frameOf(maskSheet, name);
-  if (!f) return null;
+  const f = frameOf(sheet, name);
+  if (!f || typeof document === 'undefined') return null;
   const c = document.createElement('canvas');
   c.width = f.w;
   c.height = f.h;
-  const g = c.getContext('2d');
+  const g = c.getContext('2d', { willReadFrequently: true });
   if (!g) return null;
-  g.drawImage(images[maskSheet], f.x, f.y, f.w, f.h, 0, 0, f.w, f.h);
-  g.globalCompositeOperation = 'multiply';
-  g.fillStyle = color;
-  g.fillRect(0, 0, f.w, f.h);
-  g.globalCompositeOperation = 'destination-in';
-  g.drawImage(images[maskSheet], f.x, f.y, f.w, f.h, 0, 0, f.w, f.h);
+  g.drawImage(images[sheet], f.x, f.y, f.w, f.h, 0, 0, f.w, f.h);
+  const base = g.getImageData(0, 0, f.w, f.h);
+  let maskData: Uint8ClampedArray | null = null;
+  const mf = useMask ? frameOf(mask, name) : null;
+  if (mf) {
+    g.clearRect(0, 0, f.w, f.h);
+    // Masks share their frame's anchor; line them up on it
+    g.drawImage(images[mask], mf.x, mf.y, mf.w, mf.h, f.ax - mf.ax, f.ay - mf.ay, mf.w, mf.h);
+    maskData = g.getImageData(0, 0, f.w, f.h).data;
+  }
+  const [cr, cg, cb] = hexRgb(color);
+  const d = base.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], gg = d[i + 1], b = d[i + 2], a = d[i + 3];
+    const lum = (r * 0.3 + gg * 0.59 + b * 0.11);
+    let cloth: boolean;
+    if (maskData) cloth = maskData[i + 3] > 60 && maskData[i] > 50;
+    else cloth = a > 0 && Math.max(r, gg, b) - Math.min(r, gg, b) < 26 && lum > 62 && lum < 215;
+    if (!cloth || !a) { d[i + 3] = 0; continue; }
+    const shade = Math.min(1.3, Math.max(0.3, lum / 165));
+    d[i] = Math.min(255, cr * shade);
+    d[i + 1] = Math.min(255, cg * shade);
+    d[i + 2] = Math.min(255, cb * shade);
+  }
+  g.clearRect(0, 0, f.w, f.h);
+  g.putImageData(base, 0, 0);
   tintCache.set(key, c);
   return c;
 }
@@ -81,6 +113,8 @@ function tintedMask(maskSheet: string, name: string, color: string): HTMLCanvasE
 // ---------- People ----------
 
 const MASK_FOR: Record<string, string> = { villager: 'villager_mask', nobles: 'nobles_mask' };
+/** Sheets drawn in clan-neutral grey cloth, recoloured per clan. */
+const NEUTRAL_SHEETS = new Set(['villager', 'nobles', 'folk', 'warband', 'cavalry']);
 
 export interface StitchRole { sheet: string; role: string }
 
@@ -89,12 +123,12 @@ export function stitchRoleFor(
 ): StitchRole {
   const female = person.gender === 'F';
   if (person.job === 'warrior' || unitType) {
-    // Army units use the battle sheets: spear levy strip, the archer and mounted lancer, the berserker
+    // Army units use the clan-neutral sheets so they can wear their clan's colour
     switch (unitType) {
-      case 'Archers': return { sheet: 'units', role: 'archer' };
-      case 'Mounted Riders': return { sheet: 'units', role: 'rider' };
+      case 'Archers': return { sheet: 'folk', role: 'archer' };
+      case 'Mounted Riders': return { sheet: 'cavalry', role: 'knight' };
       case 'Axe Raiders': return { sheet: 'warband', role: 'berserker' };
-      default: return { sheet: 'levy', role: 'levy' };
+      default: return { sheet: 'villager', role: 'spearman' };
     }
   }
   if (person.age < 16 || person.job === 'child') return { sheet: 'folk', role: 'child' };
@@ -110,7 +144,7 @@ export function stitchRoleFor(
 export type StitchPose = 'idle' | 'walk1' | 'walk2' | 'work' | 'back';
 
 /** Sheets drawn facing right (the rest face left). */
-const FACES_RIGHT = new Set(['levy', 'units']);
+const FACES_RIGHT = new Set(['levy', 'units', 'cavalry']);
 
 /** Frame name for a pose. The spear levy strip has its own walk and thrust frames; the unit sheet one pose each. */
 function frameName(sheet: string, role: string, pose: StitchPose): string {
@@ -118,6 +152,10 @@ function frameName(sheet: string, role: string, pose: StitchPose): string {
     return ({ idle: 'idle', walk1: 'walk1', walk2: 'walk3', work: 'attack2', back: 'walk1' } as const)[pose];
   }
   if (sheet === 'units') return role;
+  if (sheet === 'cavalry') {
+    // knight1 standing, knight2 walking, knight3 lowering the lance, knight4-6 the charge
+    return `${role}${({ idle: 1, walk1: 4, walk2: 6, work: 5, back: 2 } as const)[pose]}`;
+  }
   return `${role}_${pose}`;
 }
 
@@ -135,32 +173,28 @@ export function drawStitchPerson(
   if (!f) return false;
   const flip = FACES_RIGHT.has(sheet) ? opts.facing < 0 : opts.facing > 0;
   const s = opts.scale;
-  const mask = MASK_FOR[sheet];
 
   ctx.fillStyle = 'rgba(28, 32, 24, 0.35)';
   ctx.beginPath();
   ctx.ellipse(x, y, f.w * s * 0.3, 2.2, 0, 0, Math.PI * 2);
   ctx.fill();
-  if (!mask || !ready(mask)) {
+
+  drawStitchFrame(ctx, sheet, name, x, y, s, flip);
+  // Clan colour on the clothing (sheets drawn in clan-neutral grey, or marked by a tint mask)
+  const layer = NEUTRAL_SHEETS.has(sheet) ? clanLayer(sheet, name, opts.clanColor) : null;
+  if (layer) {
+    ctx.save();
+    ctx.translate(x, y);
+    if (flip) ctx.scale(-1, 1);
+    ctx.globalAlpha = 0.9;
+    ctx.drawImage(layer, -f.ax * s, -f.ay * s, f.w * s, f.h * s);
+    ctx.restore();
+  } else {
     ctx.strokeStyle = opts.clanColor;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.ellipse(x, y, Math.max(5, f.w * s * 0.28), 2.4, 0, 0, Math.PI * 2);
     ctx.stroke();
-  }
-
-  drawStitchFrame(ctx, sheet, name, x, y, s, flip);
-  if (mask) {
-    const tinted = tintedMask(mask, name, opts.clanColor);
-    const mf = frameOf(mask, name);
-    if (tinted && mf) {
-      ctx.save();
-      ctx.translate(x, y);
-      if (flip) ctx.scale(-1, 1);
-      ctx.globalAlpha = 0.82;
-      ctx.drawImage(tinted, -mf.ax * s, -mf.ay * s, mf.w * s, mf.h * s);
-      ctx.restore();
-    }
   }
   return true;
 }
@@ -188,8 +222,8 @@ const COMPLETE_ART: Partial<Record<BuildingType, [string, string]>> = {
   farm: ['rural', 'wheat_farm'],
   granary: ['buildings', 'granary'],
   lumber_camp: ['buildings', 'lumber_camp'],
-  quarry: ['civic', 'quarry'],
-  mine: ['civic', 'crystal_mine'],
+  quarry: ['mines', 'quarry'],
+  mine: ['pits', 'mine'],
   smithy: ['buildings', 'forge'],
   market: ['buildings', 'market'],
   temple: ['civic', 'chapel'],
@@ -204,6 +238,9 @@ const COMPLETE_ART: Partial<Record<BuildingType, [string, string]>> = {
 
 /** Building art for a tile. Walls, gatehouses, roads and bridges keep the game's own drawing. */
 export function stitchBuildingArt(type: BuildingType, stage: ConstructionStage): [string, string] | null {
+  if (type === 'wall' || type === 'gatehouse' || type === 'bridge') return null;
+  // Roads have no finished art of their own, but are staked out like any other build while under way
+  if (type === 'road') return stage === 'complete' ? null : ['construction', 'foundation'];
   if (!COMPLETE_ART[type]) return null;
   if (stage === 'foundation') return ['construction', 'foundation'];
   if (stage === 'framing') return ['construction', 'framing'];
@@ -276,8 +313,24 @@ export function drawRoadFlankTrees(
  */
 export function drawStitchDefence(
   ctx: CanvasRenderingContext2D, type: 'wall' | 'gatehouse', tier: number, axis: 'r' | 'c' | 'corner',
-  ox: number, oy: number, alpha = 1,
+  ox: number, oy: number, alpha = 1, breached = false,
 ): boolean {
+  // Grassless modular sheet first: palisades in both directions, the palisade corner and the gatehouse
+  const modular = type === 'gatehouse' ? 'gatehouse'
+    : tier <= 1 ? (axis === 'corner' ? 'palisade_corner' : axis === 'c' ? 'palisade_c' : 'palisade_r') : null;
+  if (modular && frameOf('walls2', modular)) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (breached) {
+      ctx.beginPath();
+      ctx.rect(ox - 40, oy - 40, 208, 208);
+      ctx.rect(ox + 52, oy - 40, 24, 208);
+      ctx.clip('evenodd');
+    }
+    drawStitchFrame(ctx, 'walls2', modular, ox + 64, oy + 96, 1, type === 'gatehouse' && axis === 'c');
+    ctx.restore();
+    return true;
+  }
   let name: string;
   let flip = axis === 'c';
   if (type === 'gatehouse') {
@@ -291,9 +344,33 @@ export function drawStitchDefence(
   if (!frameOf('walls', name)) return false;
   ctx.save();
   ctx.globalAlpha = alpha;
+  if (breached) {
+    // A breach: the middle of the wall is knocked out, leaving the two ends standing
+    ctx.beginPath();
+    ctx.rect(ox - 40, oy - 40, 208, 208);
+    ctx.rect(ox + 52, oy - 40, 24, 208);
+    ctx.clip('evenodd');
+  }
   drawStitchFrame(ctx, 'walls', name, ox + 64, oy + 96, tier >= 3 && type === 'wall' ? 1.1 : 1, flip);
   ctx.restore();
   return true;
+}
+
+/**
+ * One frame of a 6-frame animated row (siege6: catapult/ram/ballista, vfx: clash/arrows/blast).
+ * t is in cycles: frame = floor(t * 6) mod 6. Returns false if the sheet is not loaded.
+ */
+export function drawStitchAnim(
+  ctx: CanvasRenderingContext2D, sheet: 'siege6' | 'vfx', row: string, t: number,
+  x: number, y: number, scale = 1, flip = false, alpha = 1,
+): boolean {
+  const i = (((Math.floor(t * 6) % 6) + 6) % 6) + 1;
+  if (!frameOf(sheet, `${row}${i}`)) return false;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  const ok = drawStitchFrame(ctx, sheet, `${row}${i}`, x, y, scale, flip);
+  ctx.restore();
+  return ok;
 }
 
 /** Siege engines from the siege sheet, drawn with their base at (x, y). */
@@ -302,6 +379,88 @@ export function drawStitchSiege(
   x: number, y: number, scale: number, flip: boolean,
 ): boolean {
   return drawStitchFrame(ctx, 'siege', name, x, y, scale, flip);
+}
+
+/** Ruin art for a breached or burned building, picked per tile so a sacked town is not one repeated ruin. */
+export function stitchRuinArt(type: BuildingType, r: number, c: number): [string, string] {
+  const pick = (names: string[]) => names[(r * 7 + c * 3) % names.length];
+  if (type === 'house' || type === 'healer_hut' || type === 'farm' || type === 'granary') {
+    return ['ruins', 'burned_cottage'];
+  }
+  if (type === 'watchtower' || type === 'barracks' || type === 'gatehouse') {
+    return ['ruins', pick(['ruin_tower', 'ruin_tower_banner'])];
+  }
+  if (type === 'temple' || type === 'monument') return ['ruins', pick(['ruin_arch', 'ruin_arch_b'])];
+  if (type === 'quarry' || type === 'mine') return ['pits', 'flooded'];
+  return ['ruins', pick(['ruin_house_a', 'ruin_house_b', 'ruin_house_c', 'ruin_house_d'])];
+}
+
+function tileHash(r: number, c: number, i: number): number {
+  let h = (r * 374761393 + c * 668265263 + i * 2147483647) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/**
+ * Mountain tiles: one to three loose boulders scattered on the drawn ground instead of a solid rock block.
+ * Tiles holding stone, iron or gold also get a small ore outcrop.
+ */
+export function drawMountainRocks(
+  ctx: CanvasRenderingContext2D, r: number, c: number, ox: number, oy: number, ore: boolean,
+): boolean {
+  if (!ready('rocks')) return false;
+  const names = ['boulder_a', 'boulder_b', 'boulder_c', 'boulder_d'];
+  const count = 1 + Math.floor(tileHash(r, c, 1) * 3);
+  // Spots inside the diamond, back to front so nearer boulders overlap farther ones
+  const spots = [[-26, -10], [22, -8], [-4, 2], [30, 6], [-30, 8], [4, 14]];
+  const start = Math.floor(tileHash(r, c, 2) * spots.length);
+  const chosen = Array.from({ length: count }, (_, i) => spots[(start + i * 2) % spots.length])
+    .sort((a, b) => a[1] - b[1]);
+  chosen.forEach(([dx, dy], i) => {
+    const name = names[Math.floor(tileHash(r, c, 3 + i) * names.length)];
+    drawStitchFrame(ctx, 'rocks', name, ox + 64 + dx, oy + 96 + dy, 0.85 + tileHash(r, c, 9 + i) * 0.35,
+      tileHash(r, c, 20 + i) < 0.5);
+  });
+  if (ore) drawStitchFrame(ctx, 'props', 'ore_outcrop', ox + 70, oy + 108, 0.7);
+  return true;
+}
+
+/** A fishing longship moored on a water tile beside a dock, rocking gently. */
+export function drawDockBoat(
+  ctx: CanvasRenderingContext2D, r: number, c: number, ox: number, oy: number, time: number,
+): boolean {
+  const name = (r + c) % 2 ? 'skiff_a' : 'skiff_b';
+  const bob = Math.sin(time * 1.6 + r + c) * 1.2;
+  return drawStitchFrame(ctx, 'boats', name, ox + 64, oy + 104 + bob, 0.8, (r * 3 + c) % 2 === 0);
+}
+
+// Road decals: each piece records which tile edges its path reaches. Flat decals can be mirrored either way:
+// a horizontal flip swaps upper-right/upper-left and lower-left/lower-right, a vertical flip swaps
+// upper-right/lower-right and upper-left/lower-left.
+const FLIP_X: Record<string, string> = { 'dr-1': 'dc-1', 'dc-1': 'dr-1', 'dr+1': 'dc+1', 'dc+1': 'dr+1' };
+const FLIP_Y: Record<string, string> = { 'dr-1': 'dc+1', 'dc+1': 'dr-1', 'dc-1': 'dr+1', 'dr+1': 'dc-1' };
+
+/** Road edges a tile needs, e.g. ['dr-1', 'dc+1'], drawn with the cobble pieces from the roads sheet. */
+export function drawRoadDecal(ctx: CanvasRenderingContext2D, needed: string[], ox: number, oy: number): boolean {
+  if (!ready('roads')) return false;
+  const want = new Set(needed.length ? needed : ['dc-1', 'dc+1']);
+  if (want.size === 1) {
+    const [only] = want;
+    want.add(only.startsWith('dr') ? (only === 'dr-1' ? 'dr+1' : 'dr-1') : (only === 'dc-1' ? 'dc+1' : 'dc-1'));
+  }
+  const pieces = want.size >= 3 ? ['cobble_t'] : ['cobble_straight', 'cobble_corner'];
+  for (const name of pieces) {
+    const f = frameOf('roads', name);
+    if (!f?.links) continue;
+    for (const fx of [false, true]) {
+      for (const fy of [false, true]) {
+        const got = f.links.map((l) => (fy ? FLIP_Y[fx ? FLIP_X[l] : l] : fx ? FLIP_X[l] : l));
+        const match = want.size >= 3 || (got.length === want.size && got.every((l) => want.has(l)));
+        if (match) return drawStitchFrame(ctx, 'roads', name, ox + 64, oy + 96, 1, fx, fy);
+      }
+    }
+  }
+  return false;
 }
 
 /** Draw iso art so its ground diamond sits on the tile whose 128x128 cell starts at (ox, oy). */

@@ -65,6 +65,12 @@ export function shapeTileTerrain(
   }
   tile.terrain = nextTerrain;
   tile.elevation = TERRAIN_INFO[nextTerrain].elevation;
+  // Farms never stand in water: flooded fields on the shore become fishing docks, elsewhere they are lost
+  const standing = world.grid[r][c].building;
+  if (standing?.type === 'farm' && !['grassland', 'hills'].includes(nextTerrain)) {
+    if (nextTerrain === 'coast') standing.type = 'docks';
+    else world.grid[r][c].building = null;
+  }
   tile.visualTileId = nextTerrain === 'river' ? 'd11_canal_straight' : rng.pick(TERRAIN_INFO[nextTerrain].tileVariants);
   return true;
 }

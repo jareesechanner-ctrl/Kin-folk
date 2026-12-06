@@ -60,6 +60,10 @@ SHEETS = [
     # Bridge decks only: the wooden span is cut out of the bridge pieces so it sits on the game's own water
     dict(src='isometric_roads_bridges_chroma_key', id='bridges', kind='iso', key='green', cols=3, rows=3, squash=0.87,
          names=[None] * 6 + ['deck_a', 'deck_b'], filter='wood'),
+    # Road decals: grass, earth sides and plate outline are stripped so only the dirt or cobble path is left
+    dict(src='isometric_roads_bridges_chroma_key', id='roads', kind='iso', key='green', cols=3, rows=3, squash=0.87,
+         names=['dirt_straight', 'dirt_corner', 'dirt_cross', 'cobble_straight', 'cobble_corner', 'cobble_t',
+                None, None, None], filter='decal'),
     # Seamless sheet: only the bottom row (props without a ground plate) is used; the ground stays drawn
     dict(src='seamless_borderless_terrain_props_chroma_key', id='props', kind='prop', key='magenta', cols=3, rows=3,
          names=[None] * 6 + ['tree_cluster', 'logs_stumps', 'ore_outcrop'],
@@ -75,6 +79,39 @@ SHEETS = [
     # Single-pose unit sheet: the archer and the mounted lancer are used for armies
     dict(src='units_label_free', id='units', kind='unit', key='green', cols=3, rows=2, height=70,
          names=['farmer', 'smith', 'healer', 'spearman', 'archer', 'rider']),
+    # Sparse highland: four loose boulders for mountain tiles, then quarry pit, mine entrance, flooded old quarry
+    dict(src='sparse_highland_rocks_quarry_mine_stages_chroma_key', id='rocks', kind='prop', key='magenta',
+         boxes={'boulder_a': (20, 60, 252, 300), 'boulder_b': (250, 40, 492, 256),
+                'boulder_c': (36, 300, 226, 448), 'boulder_d': (280, 262, 496, 452)},
+         widths={'boulder_a': 46, 'boulder_b': 46, 'boulder_c': 34, 'boulder_d': 42}),
+    dict(src='sparse_highland_rocks_quarry_mine_stages_chroma_key', id='pits', kind='iso', key='magenta',
+         boxes={'quarry': (512, 4, 1020, 504), 'mine': (2, 512, 510, 1016), 'flooded': (512, 516, 1022, 1020)},
+         base=True),
+    # Ruined and burned buildings: shown when a building is breached or burned
+    dict(src='ruined_burned_buildings_chroma_key', id='ruins', kind='iso', key='green', cols=3, rows=3,
+         names=['burned_cottage', 'ruin_house_a', 'ruin_house_b', 'ruin_tower', 'ruin_house_c', 'ruin_arch',
+                'ruin_tower_banner', 'ruin_house_d', 'ruin_arch_b']),
+    # Longships (bottom row of the carts sheet) used as fishing boats beside docks
+    dict(src='carts_ox_wagons_war_longship_animated', id='boats', kind='prop', key='magenta',
+         boxes={'skiff_a': (15, 368, 216, 568), 'skiff_b': (621, 368, 822, 568)},
+         widths={'skiff_a': 70, 'skiff_b': 70}),
+    # Cavalry: armoured lancer (row 1), scout (row 2), pack horse (row 3); clan colour comes from the grey cloth
+    dict(src='cavalry_pack_horse_6x3_animated_clan_neutral', id='cavalry', kind='unit', key='magenta', cols=6, rows=3,
+         height=84, names=[f'{n}{i}' for n in ('knight', 'scout', 'pack') for i in range(1, 7)]),
+    # Grassless modular walls (no plate to strip). Footprint anchor: the centre of the piece's ground diamond.
+    dict(src='modular_grassless_walls_gatehouses_chroma_key', id='walls2', kind='prop', key='magenta', cols=3, rows=2,
+         names=['palisade_r', 'palisade_c', 'palisade_corner', 'stone_v', 'stone_v_turret', 'gatehouse'],
+         footprint=True, ref=('palisade_r', 66)),
+    # Animated siege engines: catapult, battering ram, ballista (6 frames each)
+    dict(src='siege_engines_6x3_animated_catapult_ram_ballista', id='siege6', kind='prop', key='magenta', cols=6, rows=3,
+         names=[f'{n}{i}' for n in ('catapult', 'ram', 'ballista') for i in range(1, 7)], ref=('ram1', 64)),
+    # Battle effects: sword clash + dust ring, arrow volley + impact, fireball / boulder explosion (6 frames each)
+    dict(src='battle_clash_impact_vfx_6x3_animated', id='vfx', kind='prop', key='magenta', cols=6, rows=3,
+         names=[f'{n}{i}' for n in ('clash', 'arrows', 'blast') for i in range(1, 7)], ref=('blast3', 56),
+         center=True),
+    # Unclipped mines sheet: the quarry pit with tools (top right)
+    dict(src='clean_unclipped_shallow_deep_mines_chroma_key', id='mines', kind='iso', key='magenta',
+         boxes={'quarry': (512, 4, 1020, 504)}, base=True),
     # Forest regrowth stages: a free-form sheet, so each piece is a hand-picked box (1024px source).
     # stage1 = stumps, stage2 = saplings, stage3 = young sparse grove, stage4 = mature edge groves,
     # edge_pine / edge_oak = single trees left flanking roads cut through forest.
@@ -168,6 +205,14 @@ def key_cell(img, box, key, flood=True):
                 px[x, y] = (r, max(r, b) + 6, b, a)
             elif key == 'magenta' and min(r, b) > g + 40:
                 px[x, y] = (g + 20, g, g + 20, a)
+    if key == 'magenta' and flood:
+        # Magenta bleeds into thin strings, lances and smoke: turn any remaining pink cast neutral
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = px[x, y]
+                if a and min(r, b) > g + 30:
+                    v = (r + g + b) // 3
+                    px[x, y] = (min(255, int(v * 1.05) + 6), v, max(0, int(v * 0.85)), a)
     return crop
 
 
@@ -277,6 +322,39 @@ def keep_wood(crop):
     return 'down' if cov > 0 else 'up'
 
 
+def erase_decal(crop, box, cy, lx, rx):
+    """Keep only the path on a road tile: drop grass and everything outside the top face diamond.
+    Returns the tile edges the path reaches: 'dr-1' (upper right), 'dr+1' (lower left),
+    'dc-1' (upper left), 'dc+1' (lower right)."""
+    w, h = crop.size
+    px = crop.load()
+    cx = (lx + rx) / 2
+    hw = (rx - lx) / 2
+    a = crop.getchannel('A').load()
+    top = next(y for y in range(box[1], box[3]) if any(a[x, y] >= 80 for x in range(box[0], box[2])))
+    hh = cy - top
+    for y in range(h):
+        for x in range(w):
+            r, g, b, al = px[x, y]
+            if not al:
+                continue
+            inside = abs(x - cx) / hw + abs(y - cy) / hh <= 0.93
+            if not inside or (g > r + 15 and g > b + 15):
+                px[x, y] = (0, 0, 0, 0)
+    comps = components(crop)
+    for count, _, pts in comps:
+        if count < max(30, comps[0][0] * 0.03):
+            for x, y in pts:
+                px[x, y] = (0, 0, 0, 0)
+    a = crop.getchannel('A').load()
+    def hit(mx, my):
+        return any(a[int(mx + dx), int(my + dy)] >= 80 for dx in range(-6, 7) for dy in range(-4, 5)
+                   if 0 <= mx + dx < w and 0 <= my + dy < h)
+    edges = {'dr-1': (cx + hw * 0.4, cy - hh * 0.4), 'dr+1': (cx - hw * 0.4, cy + hh * 0.4),
+             'dc-1': (cx - hw * 0.4, cy - hh * 0.4), 'dc+1': (cx + hw * 0.4, cy + hh * 0.4)}
+    return [k for k, (mx, my) in edges.items() if hit(mx, my)]
+
+
 def erase_plate(crop, box):
     """Remove the green grass plate (and tufts) under a wall piece; return the tightened box."""
     w, h = crop.size
@@ -332,6 +410,7 @@ def process(folder, preview=False):
             sheet_frames = []
             squash = {}
             spans = {}
+            links = {}
             for name, bx in sheet.get('boxes', {}).items():
                 sx = W / 1024
                 cell_box = tuple(int(v * sx) for v in bx)
@@ -380,6 +459,10 @@ def process(folder, preview=False):
                     anchor = (ax - box[0], ay - box[1])
                 elif sheet['kind'] == 'iso':
                     cy, (lx, rx) = iso_anchor(crop, box)
+                    if sheet.get('base'):
+                        # Raised blocks: sit the bottom of the block (last full-width row) on the tile
+                        rows = [(y, sp) for y, sp in row_widths(crop, box) if sp and sp[1] - sp[0] >= (rx - lx) * 0.97]
+                        cy, (lx, rx) = rows[-1]
                     s = 128 / (rx - lx)
                     # Some sheets draw a steeper diamond than the game's 2:1 tiles; squash those to fit
                     if sheet.get('squash'):
@@ -387,12 +470,24 @@ def process(folder, preview=False):
                     if sheet.get('filter') == 'wood':
                         spans[name] = keep_wood(crop)
                     anchor = ((lx + rx) / 2 - box[0], cy - box[1])
+                    if sheet.get('filter') == 'decal':
+                        links[name] = erase_decal(crop, box, cy, lx, rx)
                     if sheet.get('filter') == 'plate':
                         box = erase_plate(crop, box)
                         anchor = ((lx + rx) / 2 - box[0], cy - box[1])
                 else:
-                    s = sheet.get('widths', {}).get(name, sheet.get('width', 96)) / (box[2] - box[0])
+                    if sheet.get('ref'):
+                        rname, rwidth = sheet['ref']
+                        rb = next(b for n, _, _, b in sheet_frames if n == rname)
+                        s = rwidth / (rb[2] - rb[0])
+                    else:
+                        s = sheet.get('widths', {}).get(name, sheet.get('width', 96)) / (box[2] - box[0])
                     ax, ay = feet_anchor(crop, box)
+                    if sheet.get('footprint'):
+                        # A square footprint seen in 2:1 iso is a diamond half as tall as it is wide
+                        ax, ay = (box[0] + box[2]) / 2, box[3] - (box[2] - box[0]) / 4
+                    if sheet.get('center'):
+                        ax, ay = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
                     anchor = (ax - box[0], ay - box[1])
                 frames.append((name, crop.crop(box), s, anchor))
                 ref_list.append((name, cell_box, box, s))
@@ -429,6 +524,8 @@ def process(folder, preview=False):
             entry['frames'][name] = {'x': fx, 'y': fy, 'w': im.size[0], 'h': im.size[1], 'ax': ax, 'ay': ay}
             if spans.get(name):
                 entry['frames'][name]['span'] = spans[name]
+            if sheet['kind'] != 'mask' and links.get(name):
+                entry['frames'][name]['links'] = links[name]
             if squash.get(name, 1.0) != 1.0:
                 entry['frames'][name]['squash'] = round(squash[name], 3)
         atlas.save(os.path.join(OUT_IMG, f"{sheet['id']}.png"), optimize=True)

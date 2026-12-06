@@ -12,11 +12,17 @@ and printed labels, fits each piece to the game's 128 px tile, and writes `publi
 
 `src/engine/stitchSprites.ts` draws them. If an atlas does not load, the map falls back to its drawn art.
 Villagers and nobles are tinted with their clan colour through Stitch's tint-mask sheets; archers, elders, children,
-berserkers and wizards have no mask, so they get a clan-coloured ring at their feet. Walls, palisades and gatehouses
-come from the border-defences sheet (its grass plate is erased so the wall stands on the drawn ground); straight
-pieces turn to follow the neighbouring wall, and corners use the corner pieces. Armies use the spear levy walk and
-attack strip, and the archer and mounted lancer from the label-free unit sheet; sieges add the ram, a siege tower
-and a trebuchet from the siege sheet. Roads keep the game's own drawing.
+berserkers, wizards and cavalry have no mask, so the grey clan-neutral cloth they are drawn in is recoloured instead
+(the sprite's own shading is kept). Armies: spear levy and armoured warriors use the villager spearman, archers the
+hooded archer, axe raiders the berserker, mounted riders the armoured lancer from the cavalry sheet.
+
+Walls: timber palisades and the gatehouse come from the grassless modular walls sheet; stone walls from the
+border-defences sheet with its grass plate erased. Walls being built show the trench and scaffold frames from the
+construction sheet; destroyed stone fortifications show the breached tower from the ruins sheet, and any other
+razed building its ruin. Roads are cobble decals cut from the roads sheet (grass and earth sides stripped), turned
+and mirrored to join neighbouring roads, bridges and gates. Mountains carry loose boulders from the sparse highland
+sheet; quarries and mines use its quarry pit and mine entrance. Sieges run the animated catapult, ram and ballista
+rows; battles use the clash, arrow volley and blast rows of the battle effects sheet. Docks get a moored longship.
 
 ## Forest regrowth
 

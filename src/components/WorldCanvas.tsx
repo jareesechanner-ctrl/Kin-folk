@@ -13,10 +13,11 @@ import {
   TILE_DATA_URIS,
 } from '../engine/tileAssets.js';
 import {
-  drawStitchFrame,
   drawStitchPerson,
   drawStitchRider,
   drawForestStage,
+  drawStitchDefence,
+  drawStitchSiege,
   drawRoadFlankTrees,
   drawStitchProp,
   drawStitchTile,
@@ -858,6 +859,17 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           block(-.18, -.36, .72, .31, 3, 0, stone);
           return;
         }
+        if (b.type === 'wall' || b.type === 'gatehouse') {
+          const linked = (dr: number, dc: number) => {
+            const t = w.grid[b.r + dr]?.[b.c + dc]?.building;
+            return !!t && (t.type === 'wall' || t.type === 'gatehouse' || t.type === 'watchtower');
+          };
+          const alongR = linked(-1, 0) || linked(1, 0);
+          const alongC = linked(0, -1) || linked(0, 1);
+          const axis = alongR && alongC ? 'corner' : alongC ? 'c' : 'r';
+          const alpha = b.stage === 'complete' ? 1 : b.stage === 'finishing' ? 0.85 : 0.6;
+          if (drawStitchDefence(ctx, b.type, tier, axis, ox, oy, alpha)) return;
+        }
         const scale = b.stage === 'framing' ? .48 : b.stage === 'finishing' ? .78 : 1;
         if (b.type === 'watchtower') {
           block(-.17, -.17, .34, .34, 32 * scale);
@@ -1038,12 +1050,11 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       }) => {
         if (options.stitchRole) {
           const scale = 0.34;
-          const drawn = options.unitType === 'Mounted Riders'
-            ? drawStitchRider(ctx, px, py, options.facing ?? 1, options.clanColor, 0.3)
-            : drawStitchPerson(ctx, px, py, {
+          const drawn = drawStitchPerson(ctx, px, py, {
               role: options.stitchRole, pose: options.pose ?? 'idle', facing: options.facing ?? 1,
               clanColor: options.clanColor, scale,
-            });
+            }) || (options.unitType === 'Mounted Riders' &&
+              drawStitchRider(ctx, px, py, options.facing ?? 1, options.clanColor, 0.3));
           if (drawn) return;
         }
         const step = options.moving ? Math.sin(options.phase) : 0;
@@ -1682,12 +1693,20 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             });
           });
         };
+        const sieging = !!army.siegeWall && isFighting;
+        const towardWall = dxCenter > ax;
+        if (sieging) {
+          // Trebuchet set up behind the attacking line, lobbing at the wall
+          const back = towardWall ? -1 : 1;
+          drawStitchSiege(ctx, 'trebuchet', ax + attOffsetX + back * 30, ay + 2, 0.5, towardWall);
+        }
         drawFormation(army.warriorIds, ax + attOffsetX, ay + 10, army.unitType, clan.color, clan.weaponTier || 0, -1);
-        if (army.siegeWall && isFighting) {
-          // Battering ram rolled up to the wall being besieged
+        if (sieging) {
+          // Battering ram rolled up to the wall, and a siege tower pushed against it beside the ram
           const ramX = ax + attOffsetX + (dxCenter - ax) * 0.45;
           const ramY = ay + 14 + (dyCenter - ay) * 0.45;
-          drawStitchFrame(ctx, 'siege', 'ram', ramX, ramY, 0.42, dxCenter > ax);
+          drawStitchSiege(ctx, 'siege_tower', ax + (dxCenter - ax) * 0.62 - 14, ay + 4 + (dyCenter - ay) * 0.62, 0.55, towardWall);
+          drawStitchSiege(ctx, 'ram', ramX, ramY, 0.42, towardWall);
         }
 
         if (army.breachTile && w.totalDays - army.breachTile.day <= 1) {

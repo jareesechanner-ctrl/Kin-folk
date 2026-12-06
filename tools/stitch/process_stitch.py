@@ -66,6 +66,15 @@ SHEETS = [
          widths={'tree_cluster': 118, 'logs_stumps': 84, 'ore_outcrop': 78}),
     dict(src='siege_weapons_chroma_key', id='siege', kind='prop', key='green', cols=2, rows=2,
          names=['ram', 'trebuchet', 'siege_tower', 'ballista'], width=96),
+    # Border defences: the grass plate under each piece is erased after it is used to find the tile anchor
+    dict(src='border_defenses_walls_chroma_key', id='walls', kind='iso', key='green', cols=3, rows=2, filter='plate',
+         names=['palisade', 'palisade_corner', 'stone', 'stone_corner', 'gate_r', 'gate_c']),
+    # Spear levy walk and attack strip (row 1 walk cycle, row 2 attack and guard stance)
+    dict(src='spear_levy_walk_attack_sprite_strip', id='levy', kind='unit', key='green', cols=4, rows=2, height=74,
+         names=['walk1', 'walk2', 'walk3', 'walk4', 'attack1', 'attack2', 'attack3', 'idle']),
+    # Single-pose unit sheet: the archer and the mounted lancer are used for armies
+    dict(src='units_label_free', id='units', kind='unit', key='green', cols=3, rows=2, height=70,
+         names=['farmer', 'smith', 'healer', 'spearman', 'archer', 'rider']),
     # Forest regrowth stages: a free-form sheet, so each piece is a hand-picked box (1024px source).
     # stage1 = stumps, stage2 = saplings, stage3 = young sparse grove, stage4 = mature edge groves,
     # edge_pine / edge_oak = single trees left flanking roads cut through forest.
@@ -268,6 +277,24 @@ def keep_wood(crop):
     return 'down' if cov > 0 else 'up'
 
 
+def erase_plate(crop, box):
+    """Remove the green grass plate (and tufts) under a wall piece; return the tightened box."""
+    w, h = crop.size
+    px = crop.load()
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if a and g > r + 22 and g > b + 22:
+                px[x, y] = (0, 0, 0, 0)
+    comps = components(crop)
+    for count, _, pts in comps:
+        if count < max(40, comps[0][0] * 0.02):
+            for x, y in pts:
+                px[x, y] = (0, 0, 0, 0)
+    tight = crop.getchannel('A').point(lambda v: 255 if v >= 40 else 0).getbbox()
+    return tight or box
+
+
 def feet_anchor(crop, box):
     x0, y0, x1, y1 = box
     a = crop.getchannel('A').load()
@@ -342,12 +369,12 @@ def process(folder, preview=False):
                         continue
                     sheet_frames.append((name, cell_box, crop, box))
             # One scale per sheet for people so every frame of a role matches
-            if sheet['kind'] == 'char':
+            if sheet['kind'] in ('char', 'unit'):
                 heights = sorted(b[3] - b[1] for n, _, _, b in sheet_frames if not n.endswith('garment'))
                 scale = sheet['height'] / heights[len(heights) // 2]
             ref_list = []
             for name, cell_box, crop, box in sheet_frames:
-                if sheet['kind'] == 'char':
+                if sheet['kind'] in ('char', 'unit'):
                     s = scale
                     ax, ay = feet_anchor(crop, box)
                     anchor = (ax - box[0], ay - box[1])
@@ -360,6 +387,9 @@ def process(folder, preview=False):
                     if sheet.get('filter') == 'wood':
                         spans[name] = keep_wood(crop)
                     anchor = ((lx + rx) / 2 - box[0], cy - box[1])
+                    if sheet.get('filter') == 'plate':
+                        box = erase_plate(crop, box)
+                        anchor = ((lx + rx) / 2 - box[0], cy - box[1])
                 else:
                     s = sheet.get('widths', {}).get(name, sheet.get('width', 96)) / (box[2] - box[0])
                     ax, ay = feet_anchor(crop, box)

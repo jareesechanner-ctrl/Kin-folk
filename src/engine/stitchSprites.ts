@@ -89,10 +89,12 @@ export function stitchRoleFor(
 ): StitchRole {
   const female = person.gender === 'F';
   if (person.job === 'warrior' || unitType) {
+    // Army units use the battle sheets: spear levy strip, the archer and mounted lancer, the berserker
     switch (unitType) {
-      case 'Archers': return { sheet: 'folk', role: 'archer' };
+      case 'Archers': return { sheet: 'units', role: 'archer' };
+      case 'Mounted Riders': return { sheet: 'units', role: 'rider' };
       case 'Axe Raiders': return { sheet: 'warband', role: 'berserker' };
-      default: return { sheet: 'villager', role: 'spearman' };
+      default: return { sheet: 'levy', role: 'levy' };
     }
   }
   if (person.age < 16 || person.job === 'child') return { sheet: 'folk', role: 'child' };
@@ -107,6 +109,18 @@ export function stitchRoleFor(
 
 export type StitchPose = 'idle' | 'walk1' | 'walk2' | 'work' | 'back';
 
+/** Sheets drawn facing right (the rest face left). */
+const FACES_RIGHT = new Set(['levy', 'units']);
+
+/** Frame name for a pose. The spear levy strip has its own walk and thrust frames; the unit sheet one pose each. */
+function frameName(sheet: string, role: string, pose: StitchPose): string {
+  if (sheet === 'levy') {
+    return ({ idle: 'idle', walk1: 'walk1', walk2: 'walk3', work: 'attack2', back: 'walk1' } as const)[pose];
+  }
+  if (sheet === 'units') return role;
+  return `${role}_${pose}`;
+}
+
 /**
  * Draw a person with feet at (x, y). The sheets face left, so facing = 1 (moving right) flips them.
  * Sheets without a tint mask get a clan-coloured ring at the feet instead.
@@ -116,10 +130,10 @@ export function drawStitchPerson(
   opts: { role: StitchRole; pose: StitchPose; facing: number; clanColor: string; scale: number },
 ): boolean {
   const { sheet, role } = opts.role;
-  const name = `${role}_${opts.pose}`;
+  const name = frameName(sheet, role, opts.pose);
   const f = frameOf(sheet, name);
   if (!f) return false;
-  const flip = opts.facing > 0;
+  const flip = FACES_RIGHT.has(sheet) ? opts.facing < 0 : opts.facing > 0;
   const s = opts.scale;
   const mask = MASK_FOR[sheet];
 
@@ -253,6 +267,41 @@ export function drawRoadFlankTrees(
   const spots = (tile.r + tile.c) % 2 ? [[18, 100], [110, 100]] : [[110, 100], [18, 100]];
   trees.forEach((name, i) => drawStitchFrame(ctx, 'regrowth', name, ox + spots[i][0], oy + spots[i][1]));
   return true;
+}
+
+/**
+ * Walls, palisades and gatehouses from the border-defences sheet.
+ * axis 'r' = the wall runs to its row neighbours (lower-left to upper-right on screen, as drawn on the sheet),
+ * 'c' = to its column neighbours (mirrored), 'corner' = both.
+ */
+export function drawStitchDefence(
+  ctx: CanvasRenderingContext2D, type: 'wall' | 'gatehouse', tier: number, axis: 'r' | 'c' | 'corner',
+  ox: number, oy: number, alpha = 1,
+): boolean {
+  let name: string;
+  let flip = axis === 'c';
+  if (type === 'gatehouse') {
+    name = axis === 'c' ? 'gate_c' : 'gate_r';
+    flip = false;
+  } else if (tier <= 1) {
+    name = axis === 'corner' ? 'palisade_corner' : 'palisade';
+  } else {
+    name = axis === 'corner' ? 'stone_corner' : 'stone';
+  }
+  if (!frameOf('walls', name)) return false;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  drawStitchFrame(ctx, 'walls', name, ox + 64, oy + 96, tier >= 3 && type === 'wall' ? 1.1 : 1, flip);
+  ctx.restore();
+  return true;
+}
+
+/** Siege engines from the siege sheet, drawn with their base at (x, y). */
+export function drawStitchSiege(
+  ctx: CanvasRenderingContext2D, name: 'ram' | 'trebuchet' | 'siege_tower' | 'ballista',
+  x: number, y: number, scale: number, flip: boolean,
+): boolean {
+  return drawStitchFrame(ctx, 'siege', name, x, y, scale, flip);
 }
 
 /** Draw iso art so its ground diamond sits on the tile whose 128x128 cell starts at (ox, oy). */

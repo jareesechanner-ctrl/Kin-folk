@@ -12,8 +12,11 @@ and printed labels, fits each piece to the game's 128 px tile, and writes `publi
 
 `src/engine/stitchSprites.ts` draws them. If an atlas does not load, the map falls back to its drawn art.
 Villagers and nobles are tinted with their clan colour through Stitch's tint-mask sheets; archers, elders, children,
-berserkers and wizards have no mask, so they get a clan-coloured ring at their feet. Walls, gatehouses and roads keep
-the game's own drawing.
+berserkers and wizards have no mask, so they get a clan-coloured ring at their feet. Walls, palisades and gatehouses
+come from the border-defences sheet (its grass plate is erased so the wall stands on the drawn ground); straight
+pieces turn to follow the neighbouring wall, and corners use the corner pieces. Armies use the spear levy walk and
+attack strip, and the archer and mounted lancer from the label-free unit sheet; sieges add the ram, a siege tower
+and a trebuchet from the siege sheet. Roads keep the game's own drawing.
 
 ## Forest regrowth
 

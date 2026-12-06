@@ -64,7 +64,7 @@ export default function App() {
   }, []);
 
   const [speed, setSpeed] = useState<TimeSpeed>(1);
-  const [overlay, setOverlay] = useState<MapOverlayMode>('territory');
+  const [overlay, setOverlay] = useState<MapOverlayMode>('none');
   const [tool, setTool] = useState<CreatorToolMode>({ kind: 'inspect' });
   const [selection, setSelection] = useState<SelectionTarget>(() => {
     const firstClan = Object.values(world.clans)[0];
@@ -388,6 +388,7 @@ export default function App() {
         <main className="flex-1 relative min-w-0 h-full">
           <WorldCanvas
             world={world}
+            speed={watching ? 1 : speed}
             overlay={overlay}
             tool={tool}
             selection={selection}

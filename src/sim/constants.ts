@@ -358,7 +358,7 @@ export const BUILDINGS: Record<BuildingType, BuildingSpec> = {
   mine: {
     type: 'mine',
     label: 'Deep Mine',
-    tileId: 'l22_crystal_cavern_mine',
+    tileId: 'm40_highland_var6_geologist_camp',
     cost: { wood: 22, stone: 10 },
     buildWork: 26,
     unlockStage: 'Hamlet',

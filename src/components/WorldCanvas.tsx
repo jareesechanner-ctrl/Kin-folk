@@ -9,17 +9,16 @@ import {
   Maximize2,
 } from 'lucide-react';
 import {
-  ENTITY_SPRITES,
   TILE_ANIM_URIS,
   TILE_DATA_URIS,
 } from '../engine/tileAssets.js';
-import { getChromaSpriteFrame, preloadChromaSprites } from '../engine/chromaSprites';
 import { BUILDINGS, RESOURCE_INFO, WALL_TIERS, TERRAIN_INFO } from '../sim/constants';
 import { getRelation } from '../sim/diplomacy';
 import { getClanPeople } from '../sim/people';
 import { getBattleForces, getClanUnitType } from '../sim/war';
 import {
   ArmyUnitType,
+  TimeSpeed,
   CreatorToolMode,
   MapOverlayMode,
   Person,
@@ -42,8 +41,36 @@ const MINIMAP_TERRAIN_COLORS: Record<string, string> = {
   marsh: '#4d7c0f',
 };
 
+type Point = { r: number; c: number };
+type WalkerMotion = Point & {
+  from: Point; to: Point; since: number; distance: number; facing: number; moving: boolean;
+};
+
+function animateWalker(motions: Map<string, WalkerMotion>, id: string, point: Point, now: number, duration: number) {
+  let motion = motions.get(id);
+  if (!motion || Math.abs(motion.to.r - point.r) + Math.abs(motion.to.c - point.c) > 1.01) {
+    motion = { r: point.r, c: point.c, from: { ...point }, to: { ...point },
+      since: now, distance: 0, facing: 1, moving: false };
+    motions.set(id, motion);
+  }
+  if (motion.to.r !== point.r || motion.to.c !== point.c) {
+    motion.distance += Math.abs(motion.to.r - motion.from.r) + Math.abs(motion.to.c - motion.from.c);
+    motion.from = motion.to;
+    motion.to = { r: point.r, c: point.c };
+    motion.since = now;
+    motion.facing = point.c - motion.from.c - point.r + motion.from.r >= 0 ? 1 : -1;
+  }
+  const t = duration > 0 ? Math.min(1, (now - motion.since) / duration) : 1;
+  motion.r = motion.from.r + (motion.to.r - motion.from.r) * t;
+  motion.c = motion.from.c + (motion.to.c - motion.from.c) * t;
+  const length = Math.abs(motion.to.r - motion.from.r) + Math.abs(motion.to.c - motion.from.c);
+  motion.moving = length > 0 && t < 1;
+  return { motion, gait: (motion.distance + t * length) * Math.PI * 6 };
+}
+
 interface WorldCanvasProps {
   world: WorldState;
+  speed: TimeSpeed;
   overlay: MapOverlayMode;
   tool: CreatorToolMode;
   selection: SelectionTarget;
@@ -60,6 +87,7 @@ interface WorldCanvasProps {
 
 export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   world,
+  speed,
   overlay,
   tool,
   selection,
@@ -83,12 +111,13 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   // Keep latest props in refs for the 60fps animation loop
   const stateRef = useRef({
     world,
+    speed,
     overlay,
     tool,
     selection,
     followPersonId,
   });
-  stateRef.current = { world, overlay, tool, selection, followPersonId };
+  stateRef.current = { world, speed, overlay, tool, selection, followPersonId };
 
   const callbacksRef = useRef({
     onTileClick,
@@ -110,8 +139,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   const pendingSnapshotRef = useRef(false);
   const keysHeldRef = useRef<Set<string>>(new Set());
   const minimapDragRef = useRef(false);
-  const visualPeopleRef = useRef<Map<string, { r: number; c: number; facing: number }>>(new Map());
-  const visualArmiesRef = useRef<Map<string, { r: number; c: number; facing: number }>>(new Map());
+  const visualPeopleRef = useRef(new Map<string, WalkerMotion>());
+  const visualArmiesRef = useRef(new Map<string, WalkerMotion>());
   const cameraFlight = useRef<{ x: number; y: number; zoom: number } | null>(null);
   const cameraShakeRef = useRef<{ mag: number; triggeredArmies: Set<string> }>({
     mag: 0,
@@ -119,10 +148,6 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   });
   const imageCacheRef = useRef<Record<string, HTMLImageElement>>({});
   const animCacheRef = useRef<Record<string, HTMLImageElement[]>>({});
-  const entityCacheRef = useRef<
-    Record<string, { img: HTMLImageElement; w: number; h: number }>
-  >({});
-
   const ROWS = world.gridSize;
   const COLS = world.gridSize;
   const ORIGIN_X = PAD + (ROWS - 1) * HALF_W;
@@ -245,18 +270,6 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         });
       }
     }
-    for (const [ename, sdata] of Object.entries(ENTITY_SPRITES)) {
-      if (!entityCacheRef.current[ename]) {
-        const im = new Image();
-        im.src = sdata[0] as string;
-        entityCacheRef.current[ename] = {
-          img: im,
-          w: sdata[1] as number,
-          h: sdata[2] as number,
-        };
-      }
-    }
-    preloadChromaSprites();
   }, []);
 
   // Snapshot PNG export (captured cleanly on next painted frame)
@@ -612,6 +625,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         }
       }
       const elapsed = (now - startTime) / 1000;
+      const rate = stateRef.current.speed;
+      const movementMs = rate === 1 ? 610 : rate === 3 ? 205 : rate === 10 ? 68 : 0;
       const animFrame = Math.floor(elapsed * 2.8) % 4;
       const { world: w, overlay: ov, tool: tl, selection: sel, followPersonId: followId } =
         stateRef.current;
@@ -630,8 +645,9 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       if (followId && w.people[followId]?.alive) {
         const fp = w.people[followId];
         const rect = container.getBoundingClientRect();
-        const tx = ORIGIN_X + (fp.pos.c - fp.pos.r) * HALF_W + 64;
-        const ty = ORIGIN_Y + (fp.pos.r + fp.pos.c) * QUARTER_W + 84;
+        const position = visualPeopleRef.current.get(followId) ?? fp.pos;
+        const tx = ORIGIN_X + (position.c - position.r) * HALF_W + 64;
+        const ty = ORIGIN_Y + (position.r + position.c) * QUARTER_W + 84;
         const targetCamX = rect.width / 2 - tx * cameraRef.current.zoom;
         const targetCamY = rect.height / 2 - ty * cameraRef.current.zoom;
         cameraRef.current.x += (targetCamX - cameraRef.current.x) * 0.14;
@@ -887,21 +903,43 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           const { ox, oy } = cellToScreenWorld(r, c);
 
           // Draw base terrain tile
-          let terrainTid = tile.visualTileId;
-          if (w.season === 'Winter' && tile.terrain === 'lake') {
-            terrainTid = 'm14_frozen_tarn_lake';
-          }
-          if (tile.clearingTask && tile.clearingTask.progress >= 65) {
-            terrainTid = TERRAIN_INFO.grassland.tileVariants[0];
-          }
-          let baseImg = imageCacheRef.current[terrainTid];
-          const tAnim = animCacheRef.current[terrainTid];
-          if (tAnim && tAnim.length > 0) {
-            const aIm = tAnim[animFrame % tAnim.length];
-            if (aIm && aIm.complete) baseImg = aIm;
-          }
-          if (baseImg && baseImg.complete) {
-            ctx.drawImage(baseImg, ox, oy);
+          const clearing = (tile.clearingTask?.progress ?? 0) >= 65;
+          const terrain = clearing ? 'grassland' : tile.terrain;
+          if (terrain === 'river' || terrain === 'lake' || terrain === 'coast' ||
+              terrain === 'forest' || terrain === 'mountains') {
+            const id = terrain === 'forest' ? (r % 4 === 0 ? 's22_forest_var2_silver_birch' : 's23_forest_var3_pine_cedar')
+              : terrain === 'mountains' ? (w.season === 'Winter' && c % 4 === 0 ? 's33_slope_var5_snow_moraine' : 'm37_highland_var3_edelweiss_crag')
+              : terrain === 'lake' && w.season === 'Winter' ? 'm14_frozen_tarn_lake' : tile.visualTileId;
+            const art = imageCacheRef.current[id];
+            if (art?.complete && art.naturalWidth) ctx.drawImage(art, ox, oy);
+          } else {
+            const variation = (r * 17 + c * 31) % 5;
+            const winter = w.season === 'Winter';
+            const meadow = winter ? '#a5aa98' : w.season === 'Autumn' ? '#818457' : '#778d55';
+            drawDiamond(ox, oy);
+            ctx.fillStyle = { grassland: meadow, hills: '#818e61', marsh: '#6b7959' }[terrain];
+            ctx.fill();
+            ctx.fillStyle = '#353d2617';
+            for (let blade = 0; blade < 6; blade++) {
+              const xx = ((r * 19 + c * 13 + blade * 29) % 68) - 34;
+              const yy = ((r * 31 + c * 11 + blade * 17) % 22) - 11;
+              ctx.fillRect(ox + 64 + xx, oy + 96 + yy, 3 + (blade % 3), 2);
+            }
+            if (terrain === 'hills') {
+              ctx.fillStyle = '#697853';
+              ctx.fillRect(ox + 41 + variation, oy + 92, 34, 3);
+              ctx.fillRect(ox + 50 + variation, oy + 95, 38, 3);
+              ctx.fillStyle = '#a0a777';
+              ctx.fillRect(ox + 41 + variation, oy + 89, 34, 3);
+            }
+            if (terrain === 'marsh') {
+              ctx.fillStyle = '#465f53';
+              ctx.fillRect(ox + 38 + variation, oy + 91, 35, 5);
+              ctx.fillRect(ox + 49 + variation, oy + 96, 31, 5);
+              ctx.fillStyle = '#9a986c';
+              ctx.fillRect(ox + 40 + variation, oy + 86, 2, 8);
+              ctx.fillRect(ox + 76 + variation, oy + 94, 2, 8);
+            }
           }
 
           if (ov === 'movement') {
@@ -921,84 +959,12 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             ctx.restore();
           }
 
-          // Seasonal terrain & crop accents (16-bit isometric crispness)
-          if (w.season === 'Winter') {
-            if (tile.terrain === 'river' || tile.terrain === 'lake') {
-              // Frozen river/lake ice shoreline trim & ice floe sheen
-              drawDiamond(ox, oy);
-              ctx.strokeStyle = 'rgba(224, 242, 254, 0.85)';
-              ctx.lineWidth = 2.2;
-              ctx.stroke();
-              ctx.fillStyle = 'rgba(186, 230, 253, 0.25)';
-              ctx.fillRect(ox + 44, oy + 92, 10, 3);
-              ctx.fillRect(ox + 68, oy + 98, 12, 3);
-            } else {
-              drawDiamond(ox, oy);
-              ctx.fillStyle = 'rgba(226, 240, 255, 0.26)';
-              ctx.fill();
-              if (tile.terrain === 'forest' || tile.terrain === 'mountains' || tile.terrain === 'hills') {
-                // Crisp snow caps on peaks and pines
-                ctx.fillStyle = '#f8fafc';
-                ctx.fillRect(ox + 56, oy + 68, 16, 4);
-                ctx.fillRect(ox + 42, oy + 82, 10, 3);
-                ctx.fillRect(ox + 76, oy + 80, 10, 3);
-              }
-            }
-          } else if (w.season === 'Autumn') {
-            if (tile.terrain === 'forest') {
-              drawDiamond(ox, oy);
-              ctx.fillStyle = 'rgba(217, 119, 6, 0.2)';
-              ctx.fill();
-              ctx.fillStyle = '#ea580c';
-              ctx.fillRect(ox + 48, oy + 76, 6, 4);
-              ctx.fillStyle = '#f59e0b';
-              ctx.fillRect(ox + 72, oy + 82, 6, 4);
-            }
-            // Small isometric harvest cart beside completed farms
-            if (tile.building?.type === 'farm' && tile.building.stage === 'complete') {
-              const cx = ox + 86;
-              const cy = oy + 94;
-              ctx.fillStyle = '#141312';
-              ctx.fillRect(cx - 8, cy - 5, 16, 8);
-              ctx.fillStyle = '#92400e';
-              ctx.fillRect(cx - 7, cy - 4, 14, 5);
-              ctx.fillStyle = '#f59e0b';
-              ctx.fillRect(cx - 6, cy - 7, 12, 4);
-              ctx.fillStyle = '#facc15';
-              ctx.fillRect(cx - 5, cy - 7, 7, 2);
-              ctx.fillStyle = '#451a03';
-              ctx.fillRect(cx - 6, cy + 1, 3, 3);
-              ctx.fillRect(cx + 3, cy + 1, 3, 3);
-            }
-          } else if (w.season === 'Spring') {
-            if (tile.terrain === 'grassland' || tile.terrain === 'forest') {
-              drawDiamond(ox, oy);
-              ctx.fillStyle = 'rgba(134, 239, 172, 0.1)';
-              ctx.fill();
-              if (tile.terrain === 'forest') {
-                // Spring blossom pixel clusters
-                ctx.fillStyle = '#fbcfe8';
-                ctx.fillRect(ox + 46, oy + 78, 4, 3);
-                ctx.fillRect(ox + 74, oy + 74, 4, 3);
-                ctx.fillStyle = '#ffffff';
-                ctx.fillRect(ox + 60, oy + 84, 3, 3);
-              }
-            }
-            if (tile.building?.type === 'farm' && tile.building.stage === 'complete') {
-              // Fresh bright-green crop shoots
-              ctx.fillStyle = '#4ade80';
-              for (let g = 0; g < 4; g++) {
-                ctx.fillRect(ox + 46 + g * 9, oy + 92 + (g % 2) * 4, 3, 3);
-              }
-            }
-          }
-
           // Territory overlay or subtle border
-          if (tile.ownerClanId && (ov === 'territory' || ov === 'none')) {
+          if (tile.ownerClanId && ov === 'territory') {
             const owner = w.clans[tile.ownerClanId];
             if (owner) {
               drawDiamond(ox, oy);
-              ctx.fillStyle = owner.color + (ov === 'territory' ? '44' : '1a');
+              ctx.fillStyle = owner.color + '19';
               ctx.fill();
 
               // Crisp outer border lines where neighbor differs
@@ -1017,7 +983,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
                 parseInt(transition.prior.slice(offset, offset + 2), 16) * (1 - progress) +
                 parseInt(owner.color.slice(offset, offset + 2), 16) * progress);
               ctx.strokeStyle = `rgb(${channel(1)},${channel(3)},${channel(5)})`;
-              ctx.lineWidth = ov === 'territory' ? 2.6 : 1.6;
+              ctx.lineWidth = 1.5;
               if (nTop) {
                 ctx.beginPath();
                 ctx.moveTo(ox + 64, oy + 64);
@@ -1200,59 +1166,10 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               if (bImg && bImg.complete && !isRiverBridge && b.type !== 'wall' && !b.breached) {
                 ctx.drawImage(bImg, ox, oy);
               }
-              // Wall tier upgrades & breach marker on wall tiles
-              if (b.type === 'wall' && !b.breached) {
-                const wTier = b.wallTier || 1;
-                if (wTier === 2) {
-                  // Stone Wall crenellations
-                  ctx.fillStyle = '#141312';
-                  ctx.fillRect(ox + 44, oy + 62, 40, 14);
-                  ctx.fillStyle = '#94a3b8';
-                  ctx.fillRect(ox + 45, oy + 63, 38, 12);
-                  ctx.fillStyle = '#cbd5e1';
-                  for (let m = 0; m < 4; m++) {
-                    ctx.fillRect(ox + 46 + m * 10, oy + 58, 6, 5);
-                  }
-                } else if (wTier === 3) {
-                  // Reinforced wall towers and solid center
-                  ctx.fillStyle = '#141312';
-                  ctx.fillRect(ox + 40, oy + 48, 14, 30);
-                  ctx.fillRect(ox + 74, oy + 48, 14, 30);
-                  ctx.fillRect(ox + 52, oy + 56, 24, 18);
-                  ctx.fillStyle = '#94a3b8';
-                  ctx.fillRect(ox + 41, oy + 49, 12, 28);
-                  ctx.fillRect(ox + 75, oy + 49, 12, 28);
-                  ctx.fillStyle = '#64748b';
-                  ctx.fillRect(ox + 54, oy + 57, 20, 16);
-                  ctx.fillStyle = '#475569';
-                  ctx.fillRect(ox + 59, oy + 63, 10, 11);
-                }
-                if (b.breached) {
-                  ctx.fillStyle = 'rgba(220, 38, 38, 0.72)';
-                  ctx.fillRect(ox + 56, oy + 68, 16, 12);
-                  ctx.strokeStyle = '#fef2f2';
-                  ctx.lineWidth = 1.8;
-                  ctx.beginPath();
-                  ctx.moveTo(ox + 58, oy + 70);
-                  ctx.lineTo(ox + 70, oy + 78);
-                  ctx.moveTo(ox + 70, oy + 70);
-                  ctx.lineTo(ox + 58, oy + 78);
-                  ctx.stroke();
-                }
-              }
-              if (
-                bClan &&
-                (b.type === 'longhouse' ||
-                  b.type === 'watchtower' ||
-                  b.type === 'barracks' ||
-                  b.type === 'market' ||
-                  b.type === 'temple' ||
-                  b.type === 'smithy' ||
-                  b.type === 'wall')
-              ) {
+              if (bClan && (b.type === 'longhouse' || b.type === 'gatehouse')) {
                 const bx = ox + 78;
-                const by = oy + (b.type === 'wall' && (b.wallTier || 1) === 3 ? 44 : 52);
-                const flutter = Math.sin(elapsed * 4 + r + c) * 1.5;
+                const by = oy + 52;
+                const flutter = Math.sin(elapsed * 2 + r + c) * 0.6;
                 ctx.fillStyle = '#141312';
                 ctx.fillRect(bx - 1, by - 16, 2.5, 16);
                 ctx.fillStyle = bClan.color;
@@ -1409,486 +1326,57 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       }
 
       // Helper: shade hex color for 2-tone top-left cel shading
-      const shadeHex = (hex: string, amt: number) => {
-        const clean = hex.replace('#', '');
-        const num = parseInt(clean.length === 3 ? clean.replace(/(.)/g, '$1$1') : clean, 16);
-        if (Number.isNaN(num)) return hex;
-        const r = Math.max(0, Math.min(255, ((num >> 16) & 255) + amt));
-        const g = Math.max(0, Math.min(255, ((num >> 8) & 255) + amt));
-        const b = Math.max(0, Math.min(255, (num & 255) + amt));
-        return `rgb(${r},${g},${b})`;
-      };
-
-      // Helper: Draw 16-bit isometric pixel-art villager or military unit
-      // Clean #141312 dark ink outlines, 2-tone cel shading lit from top-left, soft ground shadow ellipse
-      const drawStylizedPerson = (
-        px: number,
-        py: number,
-        opts: {
-          clanColor: string;
-          job: string;
-          gender: 'F' | 'M';
-          weaponTier: number;
-          unitType?: ArmyUnitType;
-          isChild?: boolean;
-          isNotable?: boolean;
-          inspired?: boolean;
-          moving?: boolean;
-          attacking?: boolean;
-          phase: number;
-          facing?: number;
-        }
-      ) => {
-        const sc = opts.isChild ? 0.74 : 1.0;
-        const dir = opts.facing ?? 1;
-        const stride = opts.moving ? Math.sin(opts.phase * 10) * 2.4 : 0;
-        const bob = opts.moving ? Math.abs(Math.sin(opts.phase * 10)) * 1.4 : Math.sin(opts.phase * 2.2) * 0.35;
-        const workSwing = Math.sin(opts.phase * 8);
-        const unitType: ArmyUnitType | undefined =
-          opts.unitType || (opts.job === 'warrior' ? 'Spear Levy' : undefined);
-        const isMounted = unitType === 'Mounted Riders';
-
-        // Try crisp chroma-keyed sprite sheet first for matching villagers/units
-        const chromaFrame = getChromaSpriteFrame({
-          job: opts.job,
-          unitType,
-          moving: opts.moving,
-          attacking: opts.attacking,
-          animTime: opts.phase,
-          isChild: opts.isChild,
-        });
-        if (chromaFrame) {
-          const aspect = chromaFrame.sw / chromaFrame.sh;
-          const drawH = chromaFrame.drawH;
-          const drawW = Math.max(12, Math.round(drawH * aspect));
-          ctx.save();
-          ctx.translate(px, py);
-          // Ground shadow ellipse + clan color ring
-          ctx.fillStyle = 'rgba(20, 19, 18, 0.38)';
-          ctx.beginPath();
-          ctx.ellipse(0, 4, isMounted ? 9 : 6, isMounted ? 3.2 : 2.4, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = opts.clanColor;
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-
-          ctx.scale(dir, 1);
-          ctx.imageSmoothingEnabled = true;
-          ctx.drawImage(
-            chromaFrame.source,
-            chromaFrame.sx,
-            chromaFrame.sy,
-            chromaFrame.sw,
-            chromaFrame.sh,
-            -drawW / 2,
-            -drawH + 3 + (opts.moving ? -bob * 0.5 : 0),
-            drawW,
-            drawH
-          );
-          if (opts.inspired) {
-            for (let m = 0; m < 2; m++) {
-              const mp = (elapsed * 0.9 + opts.phase + m * 0.5) % 1;
-              ctx.fillStyle = `rgba(251, 191, 36, ${(1 - mp) * 0.9})`;
-              ctx.fillRect(Math.sin(mp * 6 + m) * 4, -drawH - mp * 8, 2.2, 2.2);
-            }
-          }
-          ctx.restore();
-          return;
-        }
-
-        const tunicLit = shadeHex(opts.clanColor, 22);
-        const tunicShd = shadeHex(opts.clanColor, -34);
-
+      const drawStylizedPerson = (px: number, py: number, options: {
+        clanColor: string; job: string; gender: 'F' | 'M'; weaponTier: number;
+        unitType?: ArmyUnitType; isChild?: boolean; moving?: boolean; attacking?: boolean;
+        phase: number; facing?: number;
+      }) => {
+        const step = options.moving ? Math.sin(options.phase) : 0;
+        const leftLeg = Math.round(step * 2);
+        const rightLeg = -leftLeg;
+        const mounted = options.unitType === 'Mounted Riders';
         ctx.save();
         ctx.translate(px, py);
-        ctx.scale(sc, sc);
-
-        // Soft dark ground shadow ellipse under every person and rider
-        ctx.fillStyle = 'rgba(20, 19, 18, 0.36)';
+        ctx.scale((options.facing ?? 1) * (options.isChild ? 0.76 : 1), options.isChild ? 0.76 : 1);
+        ctx.fillStyle = '#30382955';
         ctx.beginPath();
-        ctx.ellipse(0, 4, isMounted ? 8.5 : 5.5, isMounted ? 3.0 : 2.3, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, 1, mounted ? 9 : 5, 2, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Flip sprite horizontally according to horizontal screen velocity
-        ctx.scale(dir, 1);
-
-        // Mounted Rider's cel-shaded warhorse
-        if (isMounted) {
-          // Horse outline
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(-8, -8 - bob * 0.4, 15, 8);
-          ctx.fillRect(3, -14 - bob * 0.4, 6, 7);
-          // Horse 2-tone body (top-left lit)
-          ctx.fillStyle = '#9a3412';
-          ctx.fillRect(-7, -7 - bob * 0.4, 13, 4);
-          ctx.fillStyle = '#6b230c';
-          ctx.fillRect(-7, -3 - bob * 0.4, 13, 2);
-          // Horse head & dark mane
-          ctx.fillStyle = '#9a3412';
-          ctx.fillRect(4, -13 - bob * 0.4, 4, 5);
-          ctx.fillStyle = '#292524';
-          ctx.fillRect(2, -13 - bob * 0.4, 2, 6);
-          // Animated legs
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(-6, -1, 2.4, 5 + stride * 0.45);
-          ctx.fillRect(3, -1, 2.4, 5 - stride * 0.45);
-          ctx.translate(0, -6.5);
-        }
-
-        // Legs & boots with dark outline
-        ctx.fillStyle = '#141312';
-        ctx.fillRect(-3.6 - stride * 0.45, -2.5 - bob * 0.3, 3.0, 6.2);
-        ctx.fillRect(0.6 + stride * 0.45, -2.5 - bob * 0.3, 3.0, 6.2);
-        ctx.fillStyle = '#475569';
-        ctx.fillRect(-3.1 - stride * 0.45, -2 - bob * 0.3, 2.0, 3.5);
-        ctx.fillRect(1.1 + stride * 0.45, -2 - bob * 0.3, 2.0, 3.5);
-        ctx.fillStyle = '#78350f';
-        ctx.fillRect(-3.1 - stride * 0.45, 1.4, 2.2, 2.0);
-        ctx.fillRect(1.1 + stride * 0.45, 1.4, 2.2, 2.0);
-
-        // Role backpacks / quiver / timber bundles (behind torso)
-        if (opts.job === 'trader') {
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(-6.8, -11.5 - bob, 4.4, 6.8);
-          ctx.fillStyle = '#92400e';
-          ctx.fillRect(-6.0, -10.8 - bob, 3.0, 5.4);
-          ctx.fillStyle = '#facc15';
-          ctx.fillRect(-5.6, -7.2 - bob, 2.2, 2.0);
-        } else if (opts.job === 'woodcutter') {
-          // Timber log bundle on back
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(-6.5, -10.5 - bob, 3.8, 5.5);
-          ctx.fillStyle = '#b45309';
-          ctx.fillRect(-5.8, -9.8 - bob, 2.4, 4.2);
-        } else if (unitType === 'Archers') {
-          // Feathered quiver
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(-5.8, -12 - bob, 3.2, 6);
-          ctx.fillStyle = '#78350f';
-          ctx.fillRect(-5.2, -11.2 - bob, 2, 4.6);
-          ctx.fillStyle = '#f8fafc';
-          ctx.fillRect(-5.5, -13.2 - bob, 2.2, 1.6);
-        }
-
-        // Torso silhouette with #141312 ink outline & 2-tone top-left cel shading
-        const isPlate = unitType === 'Armoured Warriors' || (opts.job === 'warrior' && opts.weaponTier >= 2);
-        const bodyLit = isPlate ? '#e2e8f0' : opts.job === 'priest' ? '#f8fafc' : tunicLit;
-        const bodyShd = isPlate ? '#64748b' : opts.job === 'priest' ? '#cbd5e1' : tunicShd;
-        const halfTorso = opts.gender === 'F' && !unitType ? 4.3 : 3.9;
-
-        ctx.fillStyle = '#141312';
-        ctx.fillRect(-halfTorso - 0.9, -11.4 - bob, halfTorso * 2 + 1.8, 10.2);
-        // Left-lit face
-        ctx.fillStyle = bodyLit;
-        ctx.fillRect(-halfTorso, -10.6 - bob, halfTorso + 0.6, 8.6);
-        // Right-shaded face
-        ctx.fillStyle = bodyShd;
-        ctx.fillRect(0.6, -10.6 - bob, halfTorso - 0.6, 8.6);
-
-        // Role torso accents (aprons, fur mantles, sashes, satchel)
-        if (opts.job === 'builder') {
-          ctx.fillStyle = '#b45309';
-          ctx.fillRect(-2.4, -9.2 - bob, 4.8, 6.8);
-          ctx.fillStyle = '#d97706';
-          ctx.fillRect(-2.4, -9.2 - bob, 2.4, 6.8);
-        } else if (opts.job === 'smith') {
-          ctx.fillStyle = '#451a03';
-          ctx.fillRect(-2.8, -9.6 - bob, 5.6, 7.6);
-          ctx.fillStyle = '#78350f';
-          ctx.fillRect(-2.8, -9.6 - bob, 2.6, 7.6);
-        } else if (opts.job === 'healer') {
-          // Herb satchel & green cross emblem
-          ctx.fillStyle = '#ecfdf5';
-          ctx.fillRect(-2.6, -9.8 - bob, 5.2, 7.2);
-          ctx.fillStyle = '#16a34a';
-          ctx.fillRect(-0.8, -8.2 - bob, 1.6, 3.6);
-          ctx.fillRect(-1.8, -7.2 - bob, 3.6, 1.6);
-        } else if (opts.job === 'chief') {
-          // Fur mantle across shoulders
-          ctx.fillStyle = '#f5f5f4';
-          ctx.fillRect(-4.6, -11.4 - bob, 9.2, 2.6);
-          ctx.fillStyle = '#fbbf24';
-          ctx.fillRect(-3.4, -5.6 - bob, 6.8, 1.5);
-        } else if (unitType === 'Axe Raiders') {
-          // Fur shoulder trim
-          ctx.fillStyle = '#d6d3d1';
-          ctx.fillRect(-4.4, -11.2 - bob, 8.8, 2.3);
-        } else if (opts.job === 'crafter') {
-          ctx.fillStyle = '#fef3c7';
-          ctx.fillRect(-2.6, -8.4 - bob, 5.2, 5.6);
-        }
-
-        // Off-hand Shield (Spear Levy round shield, Armoured Warrior kite shield)
-        if (unitType === 'Spear Levy' || unitType === 'Armoured Warriors' || (opts.job === 'warrior' && opts.weaponTier >= 1)) {
-          const isKite = unitType === 'Armoured Warriors';
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(-6.8, -10.5 - bob, 4.4, isKite ? 7.8 : 6.0);
-          ctx.fillStyle = isKite ? '#e2e8f0' : '#d97706';
-          ctx.fillRect(-6.2, -9.8 - bob, 3.2, isKite ? 6.4 : 4.6);
-          ctx.fillStyle = opts.clanColor;
-          ctx.fillRect(-5.6, -8.2 - bob, 2.0, 2.6);
-        }
-
-        // Head with crisp #141312 outline & 2-tone top-left skin lighting
-        ctx.fillStyle = '#141312';
-        ctx.fillRect(-3.6, -17.4 - bob, 7.2, 6.4);
-        ctx.fillStyle = '#fde0c2';
-        ctx.fillRect(-2.8, -16.6 - bob, 3.0, 4.8);
-        ctx.fillStyle = '#e8ba93';
-        ctx.fillRect(0.2, -16.6 - bob, 2.6, 4.8);
-
-        // Role headwear / hair / helmets
-        if (opts.job === 'farmer') {
-          // Straw hat with #141312 outline & top-left cel highlight
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(-6.0, -17.6 - bob, 12.0, 2.8);
-          ctx.fillRect(-3.4, -20.2 - bob, 6.8, 3.0);
-          ctx.fillStyle = '#fef08a';
-          ctx.fillRect(-5.2, -17.0 - bob, 6.0, 1.5);
-          ctx.fillRect(-2.6, -19.4 - bob, 3.2, 2.4);
-          ctx.fillStyle = '#ca8a04';
-          ctx.fillRect(0.6, -17.0 - bob, 4.6, 1.5);
-          ctx.fillRect(0.6, -19.4 - bob, 2.0, 2.4);
-        } else if (opts.job === 'miner') {
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(-4.0, -18.8 - bob, 8.0, 3.0);
-          ctx.fillStyle = '#64748b';
-          ctx.fillRect(-3.2, -18.0 - bob, 6.4, 2.0);
-          ctx.fillStyle = '#fde047';
-          ctx.fillRect(1.8, -18.2 - bob, 2.0, 2.0);
-        } else if (opts.job === 'chief') {
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(-3.6, -19.6 - bob, 7.2, 2.8);
-          ctx.fillStyle = '#fbbf24';
-          ctx.fillRect(-2.8, -18.8 - bob, 5.6, 1.8);
-          ctx.fillRect(-2.8, -20.2 - bob, 1.4, 1.6);
-          ctx.fillRect(-0.5, -20.5 - bob, 1.4, 1.9);
-          ctx.fillRect(1.6, -20.2 - bob, 1.4, 1.6);
-        } else if (opts.job === 'priest' || opts.job === 'healer' || unitType === 'Archers') {
-          // Hooded cowl
-          const hoodLit = unitType === 'Archers' ? tunicLit : opts.job === 'healer' ? '#a7f3d0' : '#f8fafc';
-          const hoodShd = unitType === 'Archers' ? tunicShd : opts.job === 'healer' ? '#34d399' : '#cbd5e1';
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(-4.2, -18.8 - bob, 8.4, 3.8);
-          ctx.fillStyle = hoodLit;
-          ctx.fillRect(-3.4, -18.0 - bob, 3.8, 2.6);
-          ctx.fillStyle = hoodShd;
-          ctx.fillRect(0.4, -18.0 - bob, 3.0, 2.6);
-        } else if (unitType) {
-          // Military helmet
-          const helmLit = isPlate ? '#f8fafc' : '#94a3b8';
-          const helmShd = isPlate ? '#64748b' : '#475569';
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(-4.0, -18.8 - bob, 8.0, 3.4);
-          ctx.fillStyle = helmLit;
-          ctx.fillRect(-3.2, -18.0 - bob, 3.6, 2.2);
-          ctx.fillStyle = helmShd;
-          ctx.fillRect(0.4, -18.0 - bob, 2.8, 2.2);
-          if (unitType === 'Armoured Warriors' || unitType === 'Mounted Riders') {
-            ctx.fillStyle = opts.clanColor;
-            ctx.fillRect(-1.2, -21.2 - bob, 2.6, 2.8);
-          } else if (unitType === 'Axe Raiders') {
-            // Horned accents
-            ctx.fillStyle = '#fef3c7';
-            ctx.fillRect(-5.0, -19.6 - bob, 1.4, 2.4);
-            ctx.fillRect(3.6, -19.6 - bob, 1.4, 2.4);
-          }
+        if (mounted) {
+          ctx.fillStyle = '#524437';
+          ctx.fillRect(-9, -9, 15, 6);
+          ctx.fillRect(4, -13, 6, 7);
+          ctx.fillRect(-7 + leftLeg, -5, 2, 5);
+          ctx.fillRect(4 + rightLeg, -5, 2, 5);
+          ctx.translate(0, -6);
         } else {
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(-3.6, -18.0 - bob, 7.2, 2.2);
-          ctx.fillStyle = opts.job === 'elder' ? '#e2e8f0' : '#57280a';
-          ctx.fillRect(-2.8, -17.4 - bob, 5.6, 1.6);
+          ctx.fillStyle = '#393632';
+          ctx.fillRect(-4 + leftLeg, -5, 3, 5);
+          ctx.fillRect(1 + rightLeg, -5, 3, 5);
         }
-
-        // Front arm + animated role tool / military weapon
-        const armSwing = opts.inspired
-          ? -1.2 + workSwing * 0.25
-          : opts.moving
-            ? 0.3 + stride * 0.15
-            : -0.25 + workSwing * 0.55;
-        const hx = 4.2 + Math.cos(armSwing) * 2.8;
-        const hy = -8.6 - bob + Math.sin(armSwing) * 3.0;
-
-        ctx.fillStyle = '#141312';
-        ctx.fillRect(2.6, -10.2 - bob, hx - 1.4, 2.8);
-        ctx.fillStyle = '#fde0c2';
-        ctx.fillRect(3.0, -9.6 - bob, hx - 2.0, 1.8);
-
-        if (unitType === 'Archers') {
-          // Curved wooden longbow
-          ctx.strokeStyle = '#141312';
-          ctx.lineWidth = 2.8;
-          ctx.beginPath();
-          ctx.arc(hx + 1, hy - 1, 6.2, -Math.PI * 0.42, Math.PI * 0.42);
-          ctx.stroke();
-          ctx.strokeStyle = '#b45309';
-          ctx.lineWidth = 1.6;
-          ctx.stroke();
-          ctx.strokeStyle = '#e2e8f0';
-          ctx.lineWidth = 0.8;
-          ctx.beginPath();
-          ctx.moveTo(hx + 2.5, hy - 7);
-          ctx.lineTo(hx + 2.5, hy + 5);
-          ctx.stroke();
-        } else if (unitType === 'Mounted Riders') {
-          // Tall lance with clan pennant
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(hx - 0.5, hy - 16, 2.4, 19);
-          ctx.fillStyle = '#92400e';
-          ctx.fillRect(hx, hy - 14, 1.4, 16);
-          ctx.fillStyle = '#e2e8f0';
-          ctx.fillRect(hx - 0.4, hy - 18, 2.2, 3.5);
-          ctx.fillStyle = opts.clanColor;
-          ctx.fillRect(hx + 1.5, hy - 15, 4.5, 2.6);
-        } else if (unitType === 'Axe Raiders') {
-          // Twin bearded battle-axes
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(hx, hy - 8, 2.2, 10);
-          ctx.fillStyle = '#cbd5e1';
-          ctx.fillRect(hx + 1, hy - 9, 4.0, 4.2);
-          ctx.fillRect(-7.2, -11 - bob, 3.2, 3.6);
-        } else if (unitType === 'Armoured Warriors') {
-          // Gleaming broadsword raised
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(hx - 0.5, hy - 12, 2.8, 12);
-          ctx.fillStyle = '#f8fafc';
-          ctx.fillRect(hx + 0.2, hy - 11, 1.4, 9.5);
-          ctx.fillStyle = '#fbbf24';
-          ctx.fillRect(hx - 1.5, hy - 2.2, 4.6, 1.6);
-        } else if (unitType === 'Spear Levy') {
-          // Tall spear
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(hx - 0.4, hy - 14, 2.2, 18);
-          ctx.fillStyle = '#92400e';
-          ctx.fillRect(hx + 0.1, hy - 12, 1.2, 15);
-          ctx.fillStyle = '#e2e8f0';
-          ctx.fillRect(hx - 0.3, hy - 16, 2.0, 3.4);
-        } else if (opts.job === 'farmer') {
-          // Pitchfork / wheat sheaf
-          ctx.fillStyle = '#92400e';
-          ctx.fillRect(hx, hy - 8, 1.6, 11);
-          ctx.fillStyle = '#cbd5e1';
-          ctx.fillRect(hx - 1.4, hy - 11, 4.4, 1.6);
-          ctx.fillRect(hx - 1.4, hy - 13, 1.2, 2.4);
-          ctx.fillRect(hx + 1.8, hy - 13, 1.2, 2.4);
-        } else if (opts.job === 'woodcutter' || opts.job === 'miner') {
-          ctx.fillStyle = '#78350f';
-          ctx.fillRect(hx, hy - 7, 1.8, 9);
-          ctx.fillStyle = '#e2e8f0';
-          ctx.fillRect(hx + 1, hy - 8.5, 3.8, 3.0);
-        } else if (opts.job === 'builder' || opts.job === 'smith') {
-          ctx.fillStyle = '#78350f';
-          ctx.fillRect(hx, hy - 6, 1.8, 8);
-          ctx.fillStyle = opts.job === 'smith' ? '#fb923c' : '#94a3b8';
-          ctx.fillRect(hx - 1, hy - 8, 4.4, 2.6);
-        } else if (opts.job === 'priest') {
-          // Sun-staff
-          ctx.fillStyle = '#d97706';
-          ctx.fillRect(hx, hy - 12, 1.8, 16);
-          ctx.fillStyle = '#fde047';
-          ctx.fillRect(hx - 1.4, hy - 15, 4.6, 3.6);
-        } else if (opts.job === 'healer') {
-          // Green herb sprig
-          ctx.fillStyle = '#16a34a';
-          ctx.fillRect(hx, hy - 5, 3.2, 4.2);
-          ctx.fillStyle = '#86efac';
-          ctx.fillRect(hx + 0.6, hy - 6.2, 2.0, 2.0);
-        } else if (opts.job === 'crafter') {
-          // Clay amphora vessel
-          ctx.fillStyle = '#141312';
-          ctx.fillRect(hx - 0.6, hy - 4, 4.2, 5.0);
-          ctx.fillStyle = '#d97706';
-          ctx.fillRect(hx, hy - 3.2, 3.0, 3.6);
-        } else if (opts.job === 'chief') {
-          // Gilded scepter
-          ctx.fillStyle = '#fbbf24';
-          ctx.fillRect(hx, hy - 11, 2.0, 14);
-          ctx.fillStyle = '#fef08a';
-          ctx.fillRect(hx - 1, hy - 13, 4.0, 2.8);
-        } else if (opts.job === 'elder') {
-          // Oak walking cane
-          ctx.fillStyle = '#78350f';
-          ctx.fillRect(hx + 0.5, hy - 6, 1.8, 12);
-          ctx.fillRect(hx - 0.8, hy - 7, 3.0, 1.8);
-        } else if (opts.job === 'trader') {
-          // Walking staff
-          ctx.fillStyle = '#92400e';
-          ctx.fillRect(hx, hy - 10, 1.6, 14);
+        const soldier = options.job === 'warrior';
+        const coat = soldier ? '#7d827c' : '#8b795e';
+        ctx.fillStyle = '#3f392f';
+        ctx.fillRect(-5, -13, 10, 9);
+        ctx.fillStyle = coat;
+        ctx.fillRect(-4, -12, 8, 7);
+        ctx.fillStyle = options.clanColor;
+        ctx.fillRect(-3, -11, 2, 6);
+        ctx.fillStyle = '#b78d69';
+        ctx.fillRect(-3, -19, 7, 6);
+        ctx.fillStyle = soldier ? '#696f6a' : options.gender === 'F' ? '#574238' : '#654f3a';
+        ctx.fillRect(-4, -20, 7, 3);
+        ctx.fillRect(-4, -17, 2, 3);
+        if (soldier) {
+          ctx.fillStyle = '#544631';
+          const swing = options.attacking ? Math.round(Math.sin(options.phase) * 3) : 0;
+          ctx.fillRect(5 + swing, -16, 1, 13);
+          ctx.fillStyle = options.weaponTier > 1 ? '#d0c7aa' : '#a6aaa0';
+          ctx.fillRect(5 + swing, -17, 2, 3);
         }
-
-        // Inspired floating golden motes
-        if (opts.inspired) {
-          for (let m = 0; m < 2; m++) {
-            const mp = (elapsed * 0.9 + opts.phase + m * 0.5) % 1;
-            ctx.fillStyle = `rgba(251, 191, 36, ${(1 - mp) * 0.9})`;
-            ctx.fillRect(Math.sin(mp * 6 + m) * 4, -20 - mp * 12, 2.2, 2.2);
-          }
-        }
-
         ctx.restore();
       };
-
-      // 2. Chimney smoke, forge ember sparks, builder hammer sparks, and raided town smoke
-      for (let r = 0; r < ROWS; r++) {
-        for (let c = 0; c < COLS; c++) {
-          const tile = w.grid[r][c];
-          const b = tile.building;
-          if (!b) continue;
-          const { ox, oy } = cellToScreenWorld(r, c);
-          const settle = tile.settlementId ? w.settlements[tile.settlementId] : null;
-
-          if (settle && settle.lastUnderAttackDays > 0) {
-            // Raided settlement dark smoke & crimson ember sparks
-            for (let k = 0; k < 3; k++) {
-              const sp = (elapsed * 0.9 + k * 0.33 + r * 0.2) % 1;
-              ctx.fillStyle = `rgba(41, 37, 36, ${(1 - sp) * 0.65})`;
-              ctx.beginPath();
-              ctx.arc(ox + 62 + Math.sin(sp * 5 + k) * 6, oy + 52 - sp * 28, 3 + sp * 4, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.fillStyle = `rgba(239, 68, 68, ${(1 - sp) * 0.9})`;
-              ctx.fillRect(ox + 58 + k * 5, oy + 62 - sp * 20, 2, 2);
-            }
-          }
-
-          if (b.stage !== 'complete') {
-            for (let s = 0; s < 3; s++) {
-              const sp = (elapsed * 2.1 + r * 0.4 + s * 0.33) % 1;
-              const sx = ox + 64 + Math.cos(sp * 6.28 + s * 2) * (6 + sp * 10);
-              const sy = oy + 82 - Math.sin(sp * Math.PI) * 14;
-              ctx.fillStyle = `rgba(251, 191, 36, ${(1 - sp) * 0.85})`;
-              ctx.fillRect(sx, sy, 2, 2);
-            }
-            continue;
-          }
-
-          if (b.type === 'smithy') {
-            const glowAlpha = 0.24 + Math.sin(elapsed * 8 + r) * 0.08;
-            ctx.fillStyle = `rgba(249, 115, 22, ${glowAlpha})`;
-            ctx.beginPath();
-            ctx.arc(ox + 62, oy + 76, 12, 0, Math.PI * 2);
-            ctx.fill();
-            for (let sp = 0; sp < 3; sp++) {
-              const p = (elapsed * 1.4 + sp * 0.33 + c * 0.2) % 1;
-              ctx.fillStyle = `rgba(253, 186, 116, ${1 - p})`;
-              ctx.fillRect(ox + 60 + Math.sin(p * 8 + sp) * 5, oy + 74 - p * 18, 1.8, 1.8);
-            }
-          }
-
-          if (b.type === 'house' || b.type === 'smithy' || b.type === 'tavern' || b.type === 'longhouse') {
-            const cx = ox + 68;
-            const cy = oy + 20;
-            for (let p = 0; p < 2; p++) {
-              const prog = (elapsed * 0.55 + (r * 3 + c * 5) * 0.2 + p * 0.5) % 1;
-              const px = cx + Math.sin(prog * 6.28) * 3 - prog * 3;
-              const py = cy - prog * 18;
-              ctx.fillStyle = `rgba(240, 235, 230, ${(1 - prog) * 0.35})`;
-              ctx.beginPath();
-              ctx.arc(px, py, 1.4 + prog * 2.5, 0, Math.PI * 2);
-              ctx.fill();
-            }
-          }
-        }
-      }
 
       // 3. 16-bit pixel-art villagers walking smoothly across 2D isometric grid
       const livingPeople = Object.values(w.people).filter((p) => p.alive);
@@ -1901,27 +1389,10 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         const clan = w.clans[person.clanId];
         if (!clan) continue;
 
-        let vp = visualPeopleRef.current.get(person.id);
-        if (!vp) {
-          vp = { r: person.pos.r, c: person.pos.c, facing: 1 };
-          visualPeopleRef.current.set(person.id, vp);
-        } else {
-          const screenDx = (person.pos.c - person.pos.r) - (vp.c - vp.r);
-          if (Math.abs(screenDx) > 0.004) {
-            vp.facing = screenDx >= 0 ? 1 : -1;
-          }
-          const r = person.pos.r - vp.r, c = person.pos.c - vp.c;
-          if (Math.abs(r) + Math.abs(c) > 1.02 || (Math.abs(r) > 0.01 && Math.abs(c) > 0.01)) {
-            vp.r = person.pos.r;
-            vp.c = person.pos.c;
-          } else {
-            vp.r += r * 0.18;
-            vp.c += c * 0.18;
-          }
-        }
+        const { motion: vp, gait } = animateWalker(visualPeopleRef.current, person.id, person.pos, now, movementMs);
 
         if (!isVisible(vp.r, vp.c)) continue;
-        const distMoving = Math.hypot(person.pos.r - vp.r, person.pos.c - vp.c) > 0.035;
+        const distMoving = vp.moving;
         const px = ORIGIN_X + (vp.c - vp.r) * HALF_W + 64;
         const py = ORIGIN_Y + (vp.r + vp.c) * QUARTER_W + 86;
 
@@ -1939,10 +1410,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           weaponTier: clan.weaponTier || 0,
           unitType: person.job === 'warrior' ? getClanUnitType(w, clan) : undefined,
           isChild: person.age < 16,
-          isNotable: person.isNotable,
-          inspired: clan.moraleBonusDays > 0,
           moving: distMoving,
-          phase: elapsed + (person.birthYear + px * 0.01),
+          phase: gait,
           facing: vp.facing,
         });
 
@@ -1952,11 +1421,6 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           ctx.beginPath();
           ctx.arc(px, py - 8, 12, 0, Math.PI * 2);
           ctx.stroke();
-        } else if (person.isNotable) {
-          ctx.fillStyle = '#fbbf24';
-          ctx.beginPath();
-          ctx.arc(px, py - 21, 2.2, 0, Math.PI * 2);
-          ctx.fill();
         }
       }
 
@@ -1978,24 +1442,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         if (!clan) continue;
         const defClan = w.clans[army.targetClanId];
 
-        let va = visualArmiesRef.current.get(army.id);
-        if (!va) {
-          va = { r: army.r, c: army.c, facing: army.targetC - army.targetR >= army.c - army.r ? 1 : -1 };
-          visualArmiesRef.current.set(army.id, va);
-        } else {
-          const screenDx = (army.c - army.r) - (va.c - va.r);
-          if (Math.abs(screenDx) > 0.004) {
-            va.facing = screenDx >= 0 ? 1 : -1;
-          }
-          const r = army.r - va.r, c = army.c - va.c;
-          if (Math.abs(r) + Math.abs(c) > 1.02 || (Math.abs(r) > 0.01 && Math.abs(c) > 0.01)) {
-            va.r = army.r;
-            va.c = army.c;
-          } else {
-            va.r += r * 0.22;
-            va.c += c * 0.22;
-          }
-        }
+        const { motion: va, gait } = animateWalker(visualArmiesRef.current, army.id, army, now, movementMs);
 
         if (!isVisible(va.r, va.c)) continue;
         const ax = ORIGIN_X + (va.c - va.r) * HALF_W + 64;
@@ -2057,8 +1504,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             const sy = y + row * (flank ? 9 : 6);
             drawStylizedPerson(sx, sy, {
               clanColor: color, job: 'warrior', gender: person.gender, weaponTier: gear, unitType: unit,
-              moving: !isFighting || phase === 'clash', attacking: isFighting && phase === 'clash',
-              inspired: isFighting && phase === 'rally', phase: elapsed * 1.4 + k * 0.47,
+              moving: va.moving || phase === 'clash', attacking: isFighting && phase === 'clash',
+              phase: isFighting ? elapsed * 12 + k * 0.47 : gait,
               facing: isFighting ? -side : va.facing,
             });
           });
@@ -2298,39 +1745,14 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         const sx = ox + 64;
         const sy = oy + 14;
 
-        // Collect active status icons (war, starving, wedding, plague, building)
-        const icons: string[] = [];
-        const atWar = Object.values(w.clans).some(
-          (o) => o.alive && o.id !== clan.id && ['war', 'blood_feud'].includes(getRelation(w, clan.id, o.id).state)
-        );
-        if (atWar || s.lastUnderAttackDays > 0) icons.push('⚔');
-        if (clan.stockpile.food < getClanPeople(w, clan.id).length * 2) icons.push('🍞');
-        if (s.recentWeddingDays > 0) icons.push('❤');
-        if (s.plagueDays > 0) icons.push('☠');
-
-        let isBuilding = false;
-        for (let r = 0; r < ROWS; r++) {
-          for (let c = 0; c < COLS; c++) {
-            const b = w.grid[r][c].building;
-            if (b && b.settlementId === s.id && b.stage !== 'complete') {
-              isBuilding = true;
-              break;
-            }
-          }
-          if (isBuilding) break;
-        }
-        if (isBuilding) icons.push('🔨');
-
-        const labelText = `${s.name} · ${s.stage}`;
+        const labelText = s.name;
         ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
         const tw = ctx.measureText(labelText).width;
         const boxW = tw + 18;
 
         ctx.fillStyle = 'rgba(18, 22, 32, 0.9)';
         ctx.fillRect(sx - boxW / 2, sy - 10, boxW, 18);
-        ctx.strokeStyle = clan.color;
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(sx - boxW / 2, sy - 10, boxW, 18);
+
 
         ctx.fillStyle = clan.color;
         ctx.fillRect(sx - boxW / 2 + 4, sy - 5, 6, 8);
@@ -2339,32 +1761,6 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         ctx.textAlign = 'left';
         ctx.fillText(labelText, sx - boxW / 2 + 13, sy + 3);
 
-        if (icons.length > 0) {
-          const iconText = icons.join(' ');
-          ctx.font = '12px sans-serif';
-          const iw = ctx.measureText(iconText).width + 12;
-          ctx.fillStyle = 'rgba(20, 19, 18, 0.86)';
-          ctx.fillRect(sx - iw / 2, sy - 30, iw, 16);
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(sx - iw / 2, sy - 30, iw, 16);
-          ctx.textAlign = 'center';
-          ctx.fillStyle = '#fef3c7';
-          ctx.fillText(iconText, sx, sy - 18);
-        }
-      }
-
-      // 7. Soaring Golden Eagle
-      const eUp = entityCacheRef.current.eagle_up;
-      const eDown = entityCacheRef.current.eagle_down;
-      if (eUp && eDown) {
-        const ep = elapsed * 0.14;
-        const ex = WORLD_CENTER_X + Math.cos(ep) * 320;
-        const ey = WORLD_CENTER_Y - 170 + Math.sin(ep) * 140;
-        const spr = Math.sin(elapsed * 4.0) > 0 ? eDown : eUp;
-        if (spr.img.complete) {
-          ctx.drawImage(spr.img, ex - spr.w / 2, ey - spr.h / 2);
-        }
       }
 
       // 8. Hover & Selected Tile Indicator
@@ -2551,7 +1947,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         tool.kind === 'inspect' ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'
       }`}
     >
-      <canvas ref={canvasRef} className="block w-full h-full" />
+      <canvas ref={canvasRef} className="block w-full h-full saturate-[.78]" />
 
       {/* On-map directional pan + Fit World cluster (bottom-left) */}
       <div

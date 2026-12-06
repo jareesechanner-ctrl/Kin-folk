@@ -1,0 +1,513 @@
+export type TerrainType =
+  | 'grassland'
+  | 'forest'
+  | 'hills'
+  | 'mountains'
+  | 'river'
+  | 'lake'
+  | 'coast'
+  | 'marsh';
+
+export type ResourceType =
+  | 'food'
+  | 'wood'
+  | 'stone'
+  | 'iron'
+  | 'clay'
+  | 'herbs'
+  | 'gold';
+
+export type Season = 'Spring' | 'Summer' | 'Autumn' | 'Winter';
+
+export type TimeSpeed = 0 | 1 | 3 | 10;
+
+export interface Temperament {
+  aggression: number; // 0 peaceful <-> 100 warlike
+  ambition: number;   // 0 content <-> 100 expansionist
+  loyalty: number;    // 0 fickle <-> 100 steadfast
+  openness: number;   // 0 insular <-> 100 welcoming
+  piety: number;      // 0 practical <-> 100 devout
+  industry: number;   // 0 leisurely <-> 100 hard-working
+  cunning: number;    // 0 honest <-> 100 scheming
+}
+
+export type WayOfLife =
+  | 'Farmers'
+  | 'Herders'
+  | 'Miners'
+  | 'Traders'
+  | 'Hunters'
+  | 'Seafarers'
+  | 'Smiths';
+
+export type GovernmentType =
+  | 'Elder council'
+  | 'Hereditary chief'
+  | 'Warlord'
+  | 'Elected head'
+  | 'Priest-ruler';
+
+export type ClanValues =
+  | 'Honour'
+  | 'Wealth'
+  | 'Faith'
+  | 'Knowledge'
+  | 'Family'
+  | 'Freedom';
+
+export interface Culture {
+  wayOfLife: WayOfLife;
+  government: GovernmentType;
+  values: ClanValues;
+}
+
+export type EmblemId =
+  | 'wolf'
+  | 'stag'
+  | 'oak'
+  | 'hammer'
+  | 'crown'
+  | 'sun'
+  | 'wave'
+  | 'sword'
+  | 'owl'
+  | 'wheat'
+  | 'flame'
+  | 'anchor';
+
+export type BuildingType =
+  | 'house'
+  | 'longhouse'
+  | 'farm'
+  | 'granary'
+  | 'lumber_camp'
+  | 'quarry'
+  | 'mine'
+  | 'smithy'
+  | 'market'
+  | 'temple'
+  | 'healer_hut'
+  | 'barracks'
+  | 'watchtower'
+  | 'wall'
+  | 'docks'
+  | 'road'
+  | 'tavern'
+  | 'workshop'
+  | 'monument';
+
+export type SettlementStage = 'Hamlet' | 'Village' | 'Town' | 'City';
+
+export type ConstructionStage = 'foundation' | 'framing' | 'finishing' | 'complete';
+
+export interface BuildingInstance {
+  id: string;
+  type: BuildingType;
+  clanId: string;
+  settlementId: string;
+  r: number;
+  c: number;
+  progress: number; // 0..100
+  stage: ConstructionStage;
+  hp: number;
+  maxHp: number;
+  wallTier?: 1 | 2 | 3; // 1 = Timber Palisade, 2 = Stone Wall, 3 = Gatehouse Keep
+  breached?: boolean;
+  builtYear: number;
+  builtSeason: Season;
+}
+
+export interface TileData {
+  r: number;
+  c: number;
+  terrain: TerrainType;
+  elevation: number; // 0 water/coast, 1 lowland, 2 hills, 3 mountain
+  visualTileId: string;
+  resource: ResourceType | null;
+  resourceAmount: number; // 0..100 richness
+  ownerClanId: string | null;
+  settlementId: string | null;
+  building: BuildingInstance | null;
+  clearingTask?: {
+    clanId: string;
+    progress: number; // 0..100
+    targetTerrain: 'grassland';
+  } | null;
+  disasterEffect?: {
+    type: 'fire' | 'flood' | 'drought' | 'quake' | 'plague';
+    daysLeft: number;
+  } | null;
+}
+
+export type PersonJob =
+  | 'child'
+  | 'farmer'
+  | 'woodcutter'
+  | 'miner'
+  | 'builder'
+  | 'smith'
+  | 'trader'
+  | 'warrior'
+  | 'healer'
+  | 'priest'
+  | 'crafter'
+  | 'chief'
+  | 'elder';
+
+export type PersonalTrait =
+  | 'Brave'
+  | 'Greedy'
+  | 'Kind'
+  | 'Hot-headed'
+  | 'Lazy'
+  | 'Clever'
+  | 'Jealous'
+  | 'Devout'
+  | 'Stoic'
+  | 'Ambitious'
+  | 'Loyal'
+  | 'Honest'
+  | 'Cunning'
+  | 'Curious'
+  | 'Stubborn'
+  | 'Generous';
+
+export interface PersonRelationship {
+  targetId: string;
+  type: 'friend' | 'rival' | 'feud';
+}
+
+export interface Person {
+  id: string;
+  name: string;
+  age: number;
+  birthYear: number;
+  birthSeason: Season;
+  gender: 'F' | 'M';
+  clanId: string;
+  settlementId: string;
+  homeTile: { r: number; c: number } | null;
+  workTile: { r: number; c: number } | null;
+  parents: [string, string] | null;
+  partnerId: string | null;
+  childrenIds: string[];
+  job: PersonJob;
+  health: number;    // 0..100
+  happiness: number; // 0..100
+  hunger: number;    // 0..100 (0 full, 100 starving)
+  moodReason: string;
+  traits: [PersonalTrait, PersonalTrait];
+  relationships: PersonRelationship[];
+  history: string[];
+  isNotable: boolean;
+  notableTitle?: string;
+  heroOrVillain?: 'hero' | 'villain' | null;
+  kills: number;
+  buildingsBuilt: number;
+  illnessDays: number;
+  /** Visual walking position in grid coordinates */
+  pos: {
+    r: number;
+    c: number;
+    targetR: number;
+    targetC: number;
+    stepProgress: number;
+    path?: { r: number; c: number }[];
+    pathGoal?: string;
+  };
+  alive: boolean;
+  deathInfo?: {
+    year: number;
+    season: Season;
+    cause: string;
+  };
+}
+
+export interface Settlement {
+  id: string;
+  name: string;
+  clanId: string;
+  centerR: number;
+  centerC: number;
+  stage: SettlementStage;
+  foundedYear: number;
+  foundedSeason: Season;
+  isCapital: boolean;
+  blessedHarvestDays: number;
+  plagueDays: number;
+  recentWeddingDays: number;
+  lastUnderAttackDays: number;
+}
+
+export interface ResourceStockpile {
+  food: number;
+  wood: number;
+  stone: number;
+  iron: number;
+  clay: number;
+  herbs: number;
+  gold: number;
+}
+
+export interface ClanThinkingItem {
+  goal: string;
+  reason: string;
+  priority: number;
+  category: 'economy' | 'expansion' | 'diplomacy' | 'war' | 'culture';
+}
+
+export interface RulerHistoryEntry {
+  personId: string;
+  name: string;
+  startYear: number;
+  endYear?: number;
+  title: string;
+}
+
+export interface YearlyClanStat {
+  year: number;
+  pop: number;
+  foodProduced: number;
+  foodReserves: number;
+  woodReserves: number;
+  goldReserves: number;
+}
+
+export interface Clan {
+  id: string;
+  name: string;
+  color: string;
+  emblem: EmblemId;
+  homeTerrain: TerrainType;
+  temperament: Temperament;
+  culture: Culture;
+  selfBuild: boolean;
+  leaderId: string | null;
+  stockpile: ResourceStockpile;
+  reputation: number; // -100..100 global trustworthiness
+  moraleBonus: number;
+  moraleBonusDays: number;
+  thinking: ClanThinkingItem[];
+  foundedYear: number;
+  alive: boolean;
+  absorbedByClanId?: string;
+  vassalOfClanId?: string | null;
+  popHistory: { year: number; pop: number }[];
+  yearlyFoodProduced: number;
+  yearlyStats: YearlyClanStat[];
+  weaponTier: number; // 0..3
+  weaponProgress: number; // 0..100
+  dynasty: RulerHistoryEntry[];
+  warsFought: number;
+  warsWon: number;
+}
+
+export type DiplomaticState =
+  | 'unknown'
+  | 'neutral'
+  | 'friendly'
+  | 'allied'
+  | 'tense'
+  | 'rival'
+  | 'war'
+  | 'blood_feud';
+
+export interface OpinionReason {
+  label: string;
+  delta: number;
+}
+
+export interface Treaty {
+  id: string;
+  type: 'trade' | 'alliance' | 'peace' | 'tribute' | 'vassalage';
+  startYear: number;
+  startSeason: Season;
+  durationSeasons: number;
+  tributeFood?: number;
+  tributeGold?: number;
+  fromClanId?: string;
+  toClanId?: string;
+}
+
+export interface DiplomaticRelation {
+  clanA: string;
+  clanB: string;
+  opinion: number; // -100..100
+  state: DiplomaticState;
+  reasons: OpinionReason[];
+  treaties: Treaty[];
+  lastActionYear: number;
+}
+
+export type ArmyUnitType =
+  | 'Spear Levy'
+  | 'Archers'
+  | 'Mounted Riders'
+  | 'Axe Raiders'
+  | 'Armoured Warriors';
+
+export type BattlePhase = 'rally' | 'volley' | 'clash' | 'rout';
+
+export interface WatchtowerVolley {
+  towerR: number;
+  towerC: number;
+  targetR: number;
+  targetC: number;
+}
+
+export interface ArmyGroup {
+  id: string;
+  clanId: string;
+  targetClanId: string;
+  targetSettlementId: string;
+  originSettlementId: string;
+  mission: 'raid' | 'battle' | 'siege';
+  unitType: ArmyUnitType;
+  warriorIds: string[];
+  r: number;
+  c: number;
+  targetR: number;
+  targetC: number;
+  morale: number; // 0..100
+  state: 'marching' | 'fighting' | 'returning';
+  battlePhase?: BattlePhase;
+  breachedWall?: boolean;
+  routing?: boolean;
+  watchtowerHits?: WatchtowerVolley[];
+  clashTimer: number;
+  maxClashDays?: number;
+  path?: { r: number; c: number }[];
+  pathGoal?: string;
+}
+
+export interface BattleModifier {
+  label: string;
+  effect: string;
+  tone: 'positive' | 'negative' | 'neutral';
+}
+
+export interface BattleReport {
+  id: string;
+  name: string;
+  year: number;
+  season: Season;
+  day: number;
+  r: number;
+  c: number;
+  attackerClanId: string;
+  defenderClanId: string;
+  type: 'raid' | 'skirmish' | 'battle' | 'siege';
+  attackerCount: number;
+  defenderCount: number;
+  attackerUnitType?: ArmyUnitType;
+  defenderUnitType?: ArmyUnitType;
+  attackerLeaderName?: string;
+  defenderLeaderName?: string;
+  attackerMoraleEnd?: number;
+  defenderMoraleEnd?: number;
+  durationDays?: number;
+  modifiers?: BattleModifier[];
+  diplomacyConsequence?: string;
+  territoryConsequence?: string;
+  attackerCasualties: { id: string; name: string; role: string }[];
+  defenderCasualties: { id: string; name: string; role: string }[];
+  winnerClanId: string | null;
+  lootSummary: string;
+  summary: string;
+}
+
+export type EventCategory = 'diplomacy' | 'war' | 'life' | 'clan' | 'creator' | 'world';
+
+export interface WorldEvent {
+  id: string;
+  year: number;
+  season: Season;
+  day: number;
+  category: EventCategory;
+  title: string;
+  description: string;
+  r?: number;
+  c?: number;
+  clanId?: string;
+  personId?: string;
+}
+
+export interface ChronicleEntry {
+  id: string;
+  year: number;
+  season: Season;
+  title: string;
+  text: string;
+  geminiText?: string;
+  facts: string[];
+  clanIds: string[];
+  type: 'season_summary' | 'major_event' | 'war' | 'founding' | 'dynasty' | 'unification';
+}
+
+export type MapOverlayMode =
+  | 'none'
+  | 'territory'
+  | 'relations'
+  | 'resources'
+  | 'happiness'
+  | 'military';
+
+export type CreatorToolMode =
+  | { kind: 'inspect' }
+  | { kind: 'raise_land' }
+  | { kind: 'lower_land' }
+  | { kind: 'plant_forest' }
+  | { kind: 'place_water' }
+  | { kind: 'clear_land'; clanId?: string }
+  | { kind: 'place_resource'; resource: ResourceType }
+  | { kind: 'place_building'; buildingType: BuildingType; clanId: string }
+  | { kind: 'disaster'; disasterType: 'fire' | 'flood' | 'drought' | 'quake' }
+  | { kind: 'place_clan'; draft: ClanDraft };
+
+export interface ClanDraft {
+  name: string;
+  color: string;
+  emblem: EmblemId;
+  startingSize: number;
+  homeTerrain: TerrainType;
+  temperament: Temperament;
+  culture: Culture;
+}
+
+export type SelectionTarget =
+  | { kind: 'tile'; r: number; c: number }
+  | { kind: 'clan'; clanId: string }
+  | { kind: 'settlement'; settlementId: string }
+  | { kind: 'person'; personId: string }
+  | { kind: 'battle'; reportId: string }
+  | null;
+
+export interface WorldState {
+  seed: string;
+  rngState: number;
+  gridSize: number; // 22
+  year: number;
+  season: Season;
+  day: number; // 1..30 per season
+  totalDays: number;
+  divineFavour: number; // 0..100
+  grid: TileData[][];
+  clans: Record<string, Clan>;
+  settlements: Record<string, Settlement>;
+  people: Record<string, Person>;
+  relations: Record<string, DiplomaticRelation>; // key sorted "id1|id2"
+  armies: ArmyGroup[];
+  battleReports: BattleReport[];
+  events: WorldEvent[];
+  chronicle: ChronicleEntry[];
+  realmUnified?: {
+    winnerClanId: string;
+    winnerClanName: string;
+    method: 'conquest' | 'marriage';
+    year: number;
+    season: Season;
+    summary: string;
+  } | null;
+  lastCompletedBattleId?: string | null;
+  nextIdCounter: number;
+}

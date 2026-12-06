@@ -1,0 +1,1098 @@
+<!-- Battle Report -->
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Battle Report — Battle of Red Ford</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'accent': '#D49B35',
+        'brass-muted': '#BD8721',
+        'sage-muted': '#4E7A66',
+        'crimson-banner': '#A8322D',
+        'light-primary': '#92400E',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#FEF3C7',
+        'light-on-primary-container': '#78350F',
+        'light-secondary': '#166534',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#DCFCE7',
+        'light-on-secondary-container': '#14532D',
+        'light-tertiary': '#1D4ED8',
+        'light-on-tertiary': '#FFFFFF',
+        'light-error': '#B91C1C',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-background': '#FAF9F7',
+        'light-on-background': '#1C1917',
+        'light-surface': '#FAF9F7',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#FFFFFF',
+        'light-surface-container': '#F5F5F4',
+        'light-surface-container-high': '#EFECE9',
+        'light-surface-container-highest': '#E7E5E4',
+        'light-on-surface': '#1C1917',
+        'light-on-surface-variant': '#57534E',
+        'light-outline': '#78716C',
+        'light-outline-variant': '#E7E5E4',
+        'dark-primary': '#F9BC53',
+        'dark-on-primary': '#432C00',
+        'dark-primary-container': '#D49B35',
+        'dark-on-primary-container': '#513600',
+        'dark-secondary': '#A2D1B9',
+        'dark-on-secondary': '#073827',
+        'dark-secondary-container': '#234F3D',
+        'dark-on-secondary-container': '#91BFA8',
+        'dark-tertiary': '#9ACBFF',
+        'dark-on-tertiary': '#003355',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#0F1419',
+        'dark-on-background': '#DEE3EA',
+        'dark-surface': '#0F1419',
+        'dark-surface-container-lowest': '#0A0F13',
+        'dark-surface-container-low': '#171C21',
+        'dark-surface-container': '#1B2025',
+        'dark-surface-container-high': '#252A30',
+        'dark-surface-container-highest': '#30353B',
+        'dark-on-surface': '#DEE3EA',
+        'dark-on-surface-variant': '#D4C4B0',
+        'dark-outline': '#9D8F7C',
+        'dark-outline-variant': '#504536',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '8px',
+        'lg': '12px',
+        'xl': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Cormorant Garamond"', 'sans-serif'],
+        'headline': ['"Cormorant Garamond"', 'sans-serif'],
+        'title': ['"DM Sans"', 'sans-serif'],
+        'body': ['"DM Sans"', 'sans-serif'],
+        'label': ['"DM Sans"', 'sans-serif'],
+        'mono': ['"Fira Code"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '46px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['30px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['30px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['13px', { lineHeight: '19px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'label-sm': ['11px', { lineHeight: '15px', letterSpacing: '0.4px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['11px', { lineHeight: '15px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&amp;family=DM+Sans:wght@400;500;600&amp;family=Fira+Code:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-[1024px] w-full bg-light-surface flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Header -->
+    <header class="border-b border-light-outline-variant bg-light-surface-container-low px-page-margin py-gutter-md">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md">
+          <div class="w-10 h-10 rounded-sm bg-light-error-container text-light-on-error-container flex items-center justify-center">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">swords</span>
+          </div>
+          <div>
+            <div class="flex items-center gap-gutter-sm">
+              <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface">Battle of Red Ford</h1>
+              <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-sm bg-light-secondary-container text-light-on-secondary-container">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm">Clan Ironoak Victory</span>
+              </span>
+            </div>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Autumn Year 24 · River Crossing &amp; Palisade Skirmish</p>
+          </div>
+        </div>
+
+        <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-sm bg-light-surface-container-high text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container-highest transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-title-md text-light-primary" aria-hidden="true">my_location</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Jump to Red Ford</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="flex-1 max-w-7xl w-full mx-auto px-page-margin py-gutter-lg flex flex-col gap-gutter-lg">
+
+      <!-- Illustrated Battle Scene Hero -->
+      <section class="relative rounded-md overflow-hidden border border-light-outline-variant bg-light-surface-container-lowest h-64">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrC4Cvy1mQO9mmFkm11mliC-hJCrnAIpxOmCe-R6xGlT6YXr1qSnuLXF_5Lglv3rD80FUG7jSSee2DzZhMjt0uLqkx3DRInsmWnlQSeTyAhEh9aeo8ucmNlLL9qwFHAFf7p1Iu8Xnh3_p3T25kPZUfK0SvefXqHr1TwS78q1fdEMbYfgBZaIhudky3xIA2S_1oC-ZMKZjukvg1Rne9u2yILO5el5WjUMcw05gx51jIJu-yx5fQnuIr4g-lcFn9M" alt="Isometric illustration of the Battle at Red Ford" class="w-full h-full object-cover">
+        <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-light-surface to-transparent px-gutter-lg py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <span class="px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container/90 border border-light-outline-variant text-label-sm text-light-on-surface">River Ford (+15% Defender)</span>
+            <span class="px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container/90 border border-light-outline-variant text-label-sm text-light-secondary">Scale Armour (+20% Ironoak)</span>
+            <span class="px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container/90 border border-light-error text-label-sm text-light-error">Warlord Rout (-30% Redwater Morale)</span>
+          </div>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-primary tabular-nums px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-lowest border border-light-outline-variant">Duration: 2 Days</span>
+        </div>
+      </section>
+
+      <!-- Side-by-Side Force Breakdown -->
+      <section class="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg">
+        <!-- Clan Ironoak -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-light-surface-container border border-light-secondary p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="flex items-center justify-between border-b border-light-outline-variant pb-gutter-sm">
+            <div>
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Clan Ironoak (Defenders)</h2>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Led by Chief Erik Ironoak (Brave, Steadfast)</p>
+            </div>
+            <span data-design-text-token="mono-md" class="font-mono text-mono-md text-light-secondary tabular-nums">38 Warriors</span>
+          </header>
+          <div class="grid grid-cols-3 gap-gutter-sm">
+            <div class="rounded-sm bg-light-surface-container-low p-gutter-sm">
+              <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Spear Levy</p>
+              <p data-design-text-token="mono-md" class="font-mono text-mono-md text-light-on-surface tabular-nums">18</p>
+            </div>
+            <div class="rounded-sm bg-light-surface-container-low p-gutter-sm">
+              <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Armoured</p>
+              <p data-design-text-token="mono-md" class="font-mono text-mono-md text-light-on-surface tabular-nums">12</p>
+            </div>
+            <div class="rounded-sm bg-light-surface-container-low p-gutter-sm">
+              <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Archers</p>
+              <p data-design-text-token="mono-md" class="font-mono text-mono-md text-light-on-surface tabular-nums">8</p>
+            </div>
+          </div>
+          <div class="flex items-center justify-between pt-gutter-xs">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface">Ending Morale: <strong class="text-light-secondary">84%</strong></span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-error tabular-nums">7 Fallen · 9 Wounded</span>
+          </div>
+        </article>
+
+        <!-- Clan Redwater -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-light-surface-container border border-light-error p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="flex items-center justify-between border-b border-light-outline-variant pb-gutter-sm">
+            <div>
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Clan Redwater (Attackers)</h2>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Led by Warlord Kaelen (Hot-headed, Cunning)</p>
+            </div>
+            <span data-design-text-token="mono-md" class="font-mono text-mono-md text-light-error tabular-nums">42 Warriors</span>
+          </header>
+          <div class="grid grid-cols-3 gap-gutter-sm">
+            <div class="rounded-sm bg-light-surface-container-low p-gutter-sm">
+              <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Spear Levy</p>
+              <p data-design-text-token="mono-md" class="font-mono text-mono-md text-light-on-surface tabular-nums">22</p>
+            </div>
+            <div class="rounded-sm bg-light-surface-container-low p-gutter-sm">
+              <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Axe Raiders</p>
+              <p data-design-text-token="mono-md" class="font-mono text-mono-md text-light-on-surface tabular-nums">12</p>
+            </div>
+            <div class="rounded-sm bg-light-surface-container-low p-gutter-sm">
+              <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Riders</p>
+              <p data-design-text-token="mono-md" class="font-mono text-mono-md text-light-on-surface tabular-nums">8</p>
+            </div>
+          </div>
+          <div class="flex items-center justify-between pt-gutter-xs">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface">Ending Morale: <strong class="text-light-error">Routed (18%)</strong></span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-error tabular-nums">16 Fallen · 11 Captured</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- Casualties by Name & Consequences -->
+      <section class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg">
+        <!-- Casualties by Name (7 cols) -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="lg:col-span-7 rounded-md bg-light-surface-container border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="border-b border-light-outline-variant pb-gutter-sm">
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Notable Casualties by Name</h2>
+          </header>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+            <div class="flex flex-col gap-gutter-sm">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-secondary">Clan Ironoak Fallen</span>
+              <ul class="flex flex-col gap-gutter-xs text-body-md text-light-on-surface">
+                <li><strong>Torsten Ironhand</strong> — Spear Levy (Age 26)</li>
+                <li><strong>Olaf Grey</strong> — Spear Levy (Age 31)</li>
+                <li><strong>Soren of the Mill</strong> — Archer (Age 22)</li>
+                <li><strong>Hilda Ashborn</strong> — Armoured Warrior (Age 29)</li>
+              </ul>
+            </div>
+            <div class="flex flex-col gap-gutter-sm">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-error">Clan Redwater Fallen &amp; Captured</span>
+              <ul class="flex flex-col gap-gutter-xs text-body-md text-light-on-surface">
+                <li><strong>Brennan Swift</strong> — Axe Raider (Fallen)</li>
+                <li><strong>Maren Reed</strong> — Spear Levy (Fallen)</li>
+                <li><strong>Doran Redwater</strong> — Mounted Rider (Captured)</li>
+                <li><strong>Gareth Wolf</strong> — Axe Raider (Captured)</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- Consequences (5 cols) -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="lg:col-span-5 rounded-md bg-light-surface-container border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="border-b border-light-outline-variant pb-gutter-sm">
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Consequences</h2>
+          </header>
+          <ul class="flex flex-col gap-gutter-sm text-body-md text-light-on-surface">
+            <li class="flex items-start gap-gutter-sm">
+              <span class="material-symbols-outlined text-title-md text-light-primary shrink-0" aria-hidden="true">flag</span>
+              <span><strong>Land Claimed:</strong> Red Ford Crossing annexed by Clan Ironoak.</span>
+            </li>
+            <li class="flex items-start gap-gutter-sm">
+              <span class="material-symbols-outlined text-title-md text-light-error shrink-0" aria-hidden="true">heart_broken</span>
+              <span><strong>Diplomacy (-60):</strong> Relations dropped to <em>Blood Feud</em>; Astrid Ironhand gained rival Warlord Kaelen.</span>
+            </li>
+            <li class="flex items-start gap-gutter-sm">
+              <span class="material-symbols-outlined text-title-md text-light-secondary shrink-0" aria-hidden="true">inventory_2</span>
+              <span><strong>Spoils &amp; Prisoners:</strong> 140 Wood, 45 Iron, and 11 prisoners taken to Oakhold.</span>
+            </li>
+          </ul>
+        </article>
+      </section>
+    </main>
+  </div>
+
+
+</body></html>
+
+<!-- Found a Clan -->
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Found a Clan — Clan Chronicle</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'accent': '#D49B35',
+        'brass-muted': '#BD8721',
+        'sage-muted': '#4E7A66',
+        'crimson-banner': '#A8322D',
+        'light-primary': '#92400E',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#FEF3C7',
+        'light-on-primary-container': '#78350F',
+        'light-secondary': '#166534',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#DCFCE7',
+        'light-on-secondary-container': '#14532D',
+        'light-tertiary': '#1D4ED8',
+        'light-on-tertiary': '#FFFFFF',
+        'light-error': '#B91C1C',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-background': '#FAF9F7',
+        'light-on-background': '#1C1917',
+        'light-surface': '#FAF9F7',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#FFFFFF',
+        'light-surface-container': '#F5F5F4',
+        'light-surface-container-high': '#EFECE9',
+        'light-surface-container-highest': '#E7E5E4',
+        'light-on-surface': '#1C1917',
+        'light-on-surface-variant': '#57534E',
+        'light-outline': '#78716C',
+        'light-outline-variant': '#E7E5E4',
+        'dark-primary': '#F9BC53',
+        'dark-on-primary': '#432C00',
+        'dark-primary-container': '#D49B35',
+        'dark-on-primary-container': '#513600',
+        'dark-secondary': '#A2D1B9',
+        'dark-on-secondary': '#073827',
+        'dark-secondary-container': '#234F3D',
+        'dark-on-secondary-container': '#91BFA8',
+        'dark-tertiary': '#9ACBFF',
+        'dark-on-tertiary': '#003355',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#0F1419',
+        'dark-on-background': '#DEE3EA',
+        'dark-surface': '#0F1419',
+        'dark-surface-container-lowest': '#0A0F13',
+        'dark-surface-container-low': '#171C21',
+        'dark-surface-container': '#1B2025',
+        'dark-surface-container-high': '#252A30',
+        'dark-surface-container-highest': '#30353B',
+        'dark-on-surface': '#DEE3EA',
+        'dark-on-surface-variant': '#D4C4B0',
+        'dark-outline': '#9D8F7C',
+        'dark-outline-variant': '#504536',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '8px',
+        'lg': '12px',
+        'xl': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Cormorant Garamond"', 'sans-serif'],
+        'headline': ['"Cormorant Garamond"', 'sans-serif'],
+        'title': ['"DM Sans"', 'sans-serif'],
+        'body': ['"DM Sans"', 'sans-serif'],
+        'label': ['"DM Sans"', 'sans-serif'],
+        'mono': ['"Fira Code"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '46px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['30px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['30px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['13px', { lineHeight: '19px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'label-sm': ['11px', { lineHeight: '15px', letterSpacing: '0.4px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['11px', { lineHeight: '15px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&amp;family=DM+Sans:wght@400;500;600&amp;family=Fira+Code:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-[1024px] w-full bg-light-surface flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Top Header -->
+    <header class="border-b border-light-outline-variant bg-light-surface-container-low px-page-margin py-gutter-md">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md">
+          <div class="w-10 h-10 rounded-sm bg-light-surface-container-high border border-light-outline-variant flex items-center justify-center text-light-primary">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">shield</span>
+          </div>
+          <div>
+            <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface">Found a New Clan</h1>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Shape their temperament and culture—every slider drives how they farm, trade, wed, and wage war.</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-gutter-sm">
+          <!-- COMPONENT: button-with-icon -->
+          <button id="btn-randomise" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-sm bg-light-surface-container-high text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container-highest transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md text-light-primary" aria-hidden="true">casino</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Randomise Clan</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main 2-Column Builder -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-page-margin py-gutter-lg grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+
+      <!-- Left Column: Identity, Terrain & Culture (7 cols) -->
+      <section class="lg:col-span-7 flex flex-col gap-gutter-lg">
+
+        <!-- Clan Identity Card -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-light-surface-container border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="flex items-center justify-between border-b border-light-outline-variant pb-gutter-sm">
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Banner &amp; Origins</h2>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Year 1 · Spring</span>
+          </header>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-md items-start">
+            <!-- Clan Name -->
+            <label class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Clan Name</span>
+              <input id="clan-name" type="text" value="Clan Ironoak" class="rounded-sm bg-light-surface-container-lowest border border-light-outline-variant px-gutter-md py-gutter-sm text-body-lg text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+            </label>
+
+            <!-- Starting Size -->
+            <label data-component-id="slider-continuous" data-component-type="slider" data-component-variant="continuous" class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Starting Size</span>
+                <span id="size-val" data-design-text-token="mono-md" class="font-mono text-mono-md text-light-primary tabular-nums">18 people</span>
+              </div>
+              <input id="size-slider" type="range" min="5" max="30" value="18" step="1" class="w-full accent-light-primary bg-light-surface-container-highest h-2 rounded-full cursor-pointer">
+              <div class="flex items-center justify-between text-light-on-surface-variant">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm">5 (Band)</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm">30 (Host)</span>
+              </div>
+            </label>
+          </div>
+
+          <!-- Banner Colour & Emblem -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-md pt-gutter-xs">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Banner Colour</span>
+              <div id="colour-picker" class="flex items-center gap-gutter-sm">
+                <button type="button" data-colour="Burnished Brass" aria-label="Burnished Brass" class="w-8 h-8 rounded-full bg-light-primary ring-2 ring-light-on-surface ring-offset-2 ring-offset-light-surface-container"></button>
+                <button type="button" data-colour="Pine Sage" aria-label="Pine Sage" class="w-8 h-8 rounded-full bg-sage-muted border border-light-outline-variant hover:border-light-on-surface"></button>
+                <button type="button" data-colour="Crimson Banner" aria-label="Crimson Banner" class="w-8 h-8 rounded-full bg-crimson-banner border border-light-outline-variant hover:border-light-on-surface"></button>
+                <button type="button" data-colour="Fjord Blue" aria-label="Fjord Blue" class="w-8 h-8 rounded-full bg-light-tertiary border border-light-outline-variant hover:border-light-on-surface"></button>
+                <button type="button" data-colour="Ochre Gold" aria-label="Ochre Gold" class="w-8 h-8 rounded-full bg-brass-muted border border-light-outline-variant hover:border-light-on-surface"></button>
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Clan Emblem</span>
+              <div id="emblem-picker" class="flex items-center gap-gutter-sm">
+                <button type="button" data-emblem="Anvil" aria-label="Anvil emblem" class="w-9 h-9 rounded-sm bg-light-surface-container-high border-2 border-light-primary text-light-primary flex items-center justify-center">
+                  <span class="material-symbols-outlined text-title-lg" aria-hidden="true">hardware</span>
+                </button>
+                <button type="button" data-emblem="Oak" aria-label="Oak Tree emblem" class="w-9 h-9 rounded-sm bg-light-surface-container-low border border-light-outline-variant text-light-on-surface-variant hover:text-light-on-surface flex items-center justify-center">
+                  <span class="material-symbols-outlined text-title-lg" aria-hidden="true">park</span>
+                </button>
+                <button type="button" data-emblem="Axes" aria-label="Crossed Axes emblem" class="w-9 h-9 rounded-sm bg-light-surface-container-low border border-light-outline-variant text-light-on-surface-variant hover:text-light-on-surface flex items-center justify-center">
+                  <span class="material-symbols-outlined text-title-lg" aria-hidden="true">swords</span>
+                </button>
+                <button type="button" data-emblem="Ship" aria-label="Longship emblem" class="w-9 h-9 rounded-sm bg-light-surface-container-low border border-light-outline-variant text-light-on-surface-variant hover:text-light-on-surface flex items-center justify-center">
+                  <span class="material-symbols-outlined text-title-lg" aria-hidden="true">sailing</span>
+                </button>
+                <button type="button" data-emblem="Sun" aria-label="Sunburst emblem" class="w-9 h-9 rounded-sm bg-light-surface-container-low border border-light-outline-variant text-light-on-surface-variant hover:text-light-on-surface flex items-center justify-center">
+                  <span class="material-symbols-outlined text-title-lg" aria-hidden="true">wb_sunny</span>
+                </button>
+                <button type="button" data-emblem="Crown" aria-label="Crown emblem" class="w-9 h-9 rounded-sm bg-light-surface-container-low border border-light-outline-variant text-light-on-surface-variant hover:text-light-on-surface flex items-center justify-center">
+                  <span class="material-symbols-outlined text-title-lg" aria-hidden="true">crown</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Home Terrain Preference -->
+          <div class="flex flex-col gap-gutter-xs pt-gutter-xs">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Home Terrain Preference</span>
+            <div id="terrain-picker" class="grid grid-cols-4 sm:grid-cols-7 gap-gutter-sm">
+              <button type="button" data-terrain="Grassland" class="px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-sm text-light-on-surface-variant hover:text-light-on-surface">Grassland</button>
+              <button type="button" data-terrain="Forest" class="px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-sm text-light-on-surface-variant hover:text-light-on-surface">Forest</button>
+              <button type="button" data-terrain="Hills" class="px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-high border-2 border-light-primary text-label-sm text-light-primary">Hills</button>
+              <button type="button" data-terrain="Mountains" class="px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-sm text-light-on-surface-variant hover:text-light-on-surface">Mountains</button>
+              <button type="button" data-terrain="River" class="px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-sm text-light-on-surface-variant hover:text-light-on-surface">River</button>
+              <button type="button" data-terrain="Coast" class="px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-sm text-light-on-surface-variant hover:text-light-on-surface">Coast</button>
+              <button type="button" data-terrain="Marsh" class="px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-sm text-light-on-surface-variant hover:text-light-on-surface">Marsh</button>
+            </div>
+          </div>
+        </article>
+
+        <!-- Culture Card -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-light-surface-container border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="border-b border-light-outline-variant pb-gutter-sm">
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Culture &amp; Rule</h2>
+          </header>
+
+          <!-- Way of life -->
+          <div class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Way of Life</span>
+            <div class="flex flex-wrap gap-gutter-sm" data-group="way">
+              <button type="button" class="culture-btn px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-lg text-light-on-surface-variant">Farmers</button>
+              <button type="button" class="culture-btn px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-lg text-light-on-surface-variant">Herders</button>
+              <button type="button" class="culture-btn px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-lg text-light-on-surface-variant">Miners</button>
+              <button type="button" class="culture-btn px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-lg text-light-on-surface-variant">Traders</button>
+              <button type="button" class="culture-btn px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-lg text-light-on-surface-variant">Hunters</button>
+              <button type="button" class="culture-btn px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-lg text-light-on-surface-variant">Seafarers</button>
+              <button type="button" class="culture-btn active px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-high border-2 border-light-primary text-label-lg text-light-primary">Smiths</button>
+            </div>
+          </div>
+
+          <!-- Government -->
+          <div class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Government</span>
+            <div class="flex flex-wrap gap-gutter-sm" data-group="gov">
+              <button type="button" class="culture-btn px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-lg text-light-on-surface-variant">Elder council</button>
+              <button type="button" class="culture-btn active px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-high border-2 border-light-primary text-label-lg text-light-primary">Hereditary chief</button>
+              <button type="button" class="culture-btn px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-lg text-light-on-surface-variant">Warlord</button>
+              <button type="button" class="culture-btn px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-lg text-light-on-surface-variant">Elected head</button>
+              <button type="button" class="culture-btn px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-lg text-light-on-surface-variant">Priest-ruler</button>
+            </div>
+          </div>
+
+          <!-- Values -->
+          <div class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Core Value</span>
+            <div class="flex flex-wrap gap-gutter-sm" data-group="val">
+              <button type="button" class="culture-btn active px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-high border-2 border-light-primary text-label-lg text-light-primary">Honour</button>
+              <button type="button" class="culture-btn px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-lg text-light-on-surface-variant">Wealth</button>
+              <button type="button" class="culture-btn px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-lg text-light-on-surface-variant">Faith</button>
+              <button type="button" class="culture-btn px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-lg text-light-on-surface-variant">Knowledge</button>
+              <button type="button" class="culture-btn px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-lg text-light-on-surface-variant">Family</button>
+              <button type="button" class="culture-btn px-gutter-md py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline-variant text-label-lg text-light-on-surface-variant">Freedom</button>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- Right Column: Temperament Sliders & Live AI Preview (5 cols) -->
+      <section class="lg:col-span-5 flex flex-col gap-gutter-lg">
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-light-surface-container border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="flex items-center justify-between border-b border-light-outline-variant pb-gutter-sm">
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Temperament (0–100)</h2>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Drives Clan AI</span>
+          </header>
+
+          <div id="sliders-container" class="flex flex-col gap-gutter-md">
+            <!-- Aggression -->
+            <label data-component-id="slider-continuous" data-component-type="slider" data-component-variant="continuous" class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Aggression</span>
+                <span data-val-for="aggression" data-design-text-token="mono-md" class="font-mono text-mono-md text-light-primary tabular-nums">64</span>
+              </div>
+              <input data-key="aggression" type="range" min="0" max="100" value="64" class="temp-slider w-full accent-light-primary bg-light-surface-container-highest h-2 rounded-full cursor-pointer">
+              <div class="flex justify-between text-light-on-surface-variant"><span class="text-label-sm">Peaceful</span><span class="text-label-sm">Warlike</span></div>
+            </label>
+
+            <!-- Ambition -->
+            <label data-component-id="slider-continuous" data-component-type="slider" data-component-variant="continuous" class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Ambition</span>
+                <span data-val-for="ambition" data-design-text-token="mono-md" class="font-mono text-mono-md text-light-primary tabular-nums">72</span>
+              </div>
+              <input data-key="ambition" type="range" min="0" max="100" value="72" class="temp-slider w-full accent-light-primary bg-light-surface-container-highest h-2 rounded-full cursor-pointer">
+              <div class="flex justify-between text-light-on-surface-variant"><span class="text-label-sm">Content</span><span class="text-label-sm">Expansionist</span></div>
+            </label>
+
+            <!-- Loyalty -->
+            <label data-component-id="slider-continuous" data-component-type="slider" data-component-variant="continuous" class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Loyalty</span>
+                <span data-val-for="loyalty" data-design-text-token="mono-md" class="font-mono text-mono-md text-light-primary tabular-nums">85</span>
+              </div>
+              <input data-key="loyalty" type="range" min="0" max="100" value="85" class="temp-slider w-full accent-light-primary bg-light-surface-container-highest h-2 rounded-full cursor-pointer">
+              <div class="flex justify-between text-light-on-surface-variant"><span class="text-label-sm">Fickle</span><span class="text-label-sm">Steadfast</span></div>
+            </label>
+
+            <!-- Openness -->
+            <label data-component-id="slider-continuous" data-component-type="slider" data-component-variant="continuous" class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Openness</span>
+                <span data-val-for="openness" data-design-text-token="mono-md" class="font-mono text-mono-md text-light-primary tabular-nums">38</span>
+              </div>
+              <input data-key="openness" type="range" min="0" max="100" value="38" class="temp-slider w-full accent-light-primary bg-light-surface-container-highest h-2 rounded-full cursor-pointer">
+              <div class="flex justify-between text-light-on-surface-variant"><span class="text-label-sm">Insular</span><span class="text-label-sm">Welcoming</span></div>
+            </label>
+
+            <!-- Piety -->
+            <label data-component-id="slider-continuous" data-component-type="slider" data-component-variant="continuous" class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Piety</span>
+                <span data-val-for="piety" data-design-text-token="mono-md" class="font-mono text-mono-md text-light-primary tabular-nums">50</span>
+              </div>
+              <input data-key="piety" type="range" min="0" max="100" value="50" class="temp-slider w-full accent-light-primary bg-light-surface-container-highest h-2 rounded-full cursor-pointer">
+              <div class="flex justify-between text-light-on-surface-variant"><span class="text-label-sm">Practical</span><span class="text-label-sm">Devout</span></div>
+            </label>
+
+            <!-- Industry -->
+            <label data-component-id="slider-continuous" data-component-type="slider" data-component-variant="continuous" class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Industry</span>
+                <span data-val-for="industry" data-design-text-token="mono-md" class="font-mono text-mono-md text-light-primary tabular-nums">88</span>
+              </div>
+              <input data-key="industry" type="range" min="0" max="100" value="88" class="temp-slider w-full accent-light-primary bg-light-surface-container-highest h-2 rounded-full cursor-pointer">
+              <div class="flex justify-between text-light-on-surface-variant"><span class="text-label-sm">Leisurely</span><span class="text-label-sm">Hard-working</span></div>
+            </label>
+
+            <!-- Cunning -->
+            <label data-component-id="slider-continuous" data-component-type="slider" data-component-variant="continuous" class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Cunning</span>
+                <span data-val-for="cunning" data-design-text-token="mono-md" class="font-mono text-mono-md text-light-primary tabular-nums">24</span>
+              </div>
+              <input data-key="cunning" type="range" min="0" max="100" value="24" class="temp-slider w-full accent-light-primary bg-light-surface-container-highest h-2 rounded-full cursor-pointer">
+              <div class="flex justify-between text-light-on-surface-variant"><span class="text-label-sm">Honest</span><span class="text-label-sm">Scheming</span></div>
+            </label>
+          </div>
+        </article>
+
+        <!-- AI Behaviour Preview -->
+        <article class="rounded-md bg-light-surface-container-low border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm text-light-secondary">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">psychology</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Predicted Clan AI Behaviour</span>
+          </div>
+          <p id="ai-preview" data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface text-pretty">
+            Steadfast Highland Smiths who keep their treaties, forge armoured warriors, and expand steadily into iron-rich hills when towns grow crowded.
+          </p>
+        </article>
+      </section>
+    </main>
+
+    <!-- Bottom Action Bar -->
+    <footer class="border-t border-light-outline-variant bg-light-surface-container-low px-page-margin py-gutter-md">
+      <div class="max-w-7xl mx-auto flex items-center justify-between gap-gutter-md">
+        <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">
+          18 founding villagers will inherit these traits with natural variation.
+        </p>
+        <div class="flex items-center gap-gutter-sm">
+          <!-- COMPONENT: button-secondary -->
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-sm bg-light-surface-container-high text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container-highest transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Cancel</span>
+          </button>
+          <!-- COMPONENT: button-primary -->
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded-sm bg-light-primary text-light-on-primary hover:bg-light-primary-container transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Found This Clan</span>
+          </button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    const sizeSlider = document.getElementById('size-slider');
+    const sizeVal = document.getElementById('size-val');
+    sizeSlider.addEventListener('input', () => {
+      sizeVal.textContent = `${sizeSlider.value} people`;
+    });
+
+    document.querySelectorAll('.temp-slider').forEach((slider) => {
+      slider.addEventListener('input', () => {
+        const label = document.querySelector(`[data-val-for="${slider.dataset.key}"]`);
+        if (label) label.textContent = slider.value;
+      });
+    });
+
+    document.querySelectorAll('[data-group]').forEach((group) => {
+      group.addEventListener('click', (e) => {
+        const btn = e.target.closest('.culture-btn');
+        if (!btn) return;
+        group.querySelectorAll('.culture-btn').forEach((b) => {
+          b.className = 'culture-btn px-gutter-md py-gutter-xs rounded-sm bg-dark-surface-container-low border border-dark-outline-variant text-label-lg text-dark-on-surface-variant';
+        });
+        btn.className = 'culture-btn active px-gutter-md py-gutter-xs rounded-sm bg-dark-surface-container-high border-2 border-dark-primary text-label-lg text-dark-primary';
+      });
+    });
+
+    document.getElementById('btn-randomise').addEventListener('click', () => {
+      const names = ['Clan Ashvale', 'Clan Redwater', 'Clan Frostpine', 'Clan Stonehelm', 'Clan Sunmeadow'];
+      document.getElementById('clan-name').value = names[Math.floor(Math.random() * names.length)];
+      document.querySelectorAll('.temp-slider').forEach((s) => {
+        const v = Math.floor(15 + Math.random() * 80);
+        s.value = v;
+        const lbl = document.querySelector(`[data-val-for="${s.dataset.key}"]`);
+        if (lbl) lbl.textContent = v;
+      });
+    });
+  </script>
+
+
+</body></html>
+
+<!-- Person Profile -->
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Person Profile — Astrid Ironhand</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'accent': '#D49B35',
+        'brass-muted': '#BD8721',
+        'sage-muted': '#4E7A66',
+        'crimson-banner': '#A8322D',
+        'light-primary': '#92400E',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#FEF3C7',
+        'light-on-primary-container': '#78350F',
+        'light-secondary': '#166534',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#DCFCE7',
+        'light-on-secondary-container': '#14532D',
+        'light-tertiary': '#1D4ED8',
+        'light-on-tertiary': '#FFFFFF',
+        'light-error': '#B91C1C',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-background': '#FAF9F7',
+        'light-on-background': '#1C1917',
+        'light-surface': '#FAF9F7',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#FFFFFF',
+        'light-surface-container': '#F5F5F4',
+        'light-surface-container-high': '#EFECE9',
+        'light-surface-container-highest': '#E7E5E4',
+        'light-on-surface': '#1C1917',
+        'light-on-surface-variant': '#57534E',
+        'light-outline': '#78716C',
+        'light-outline-variant': '#E7E5E4',
+        'dark-primary': '#F9BC53',
+        'dark-on-primary': '#432C00',
+        'dark-primary-container': '#D49B35',
+        'dark-on-primary-container': '#513600',
+        'dark-secondary': '#A2D1B9',
+        'dark-on-secondary': '#073827',
+        'dark-secondary-container': '#234F3D',
+        'dark-on-secondary-container': '#91BFA8',
+        'dark-tertiary': '#9ACBFF',
+        'dark-on-tertiary': '#003355',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#0F1419',
+        'dark-on-background': '#DEE3EA',
+        'dark-surface': '#0F1419',
+        'dark-surface-container-lowest': '#0A0F13',
+        'dark-surface-container-low': '#171C21',
+        'dark-surface-container': '#1B2025',
+        'dark-surface-container-high': '#252A30',
+        'dark-surface-container-highest': '#30353B',
+        'dark-on-surface': '#DEE3EA',
+        'dark-on-surface-variant': '#D4C4B0',
+        'dark-outline': '#9D8F7C',
+        'dark-outline-variant': '#504536',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '8px',
+        'lg': '12px',
+        'xl': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Cormorant Garamond"', 'sans-serif'],
+        'headline': ['"Cormorant Garamond"', 'sans-serif'],
+        'title': ['"DM Sans"', 'sans-serif'],
+        'body': ['"DM Sans"', 'sans-serif'],
+        'label': ['"DM Sans"', 'sans-serif'],
+        'mono': ['"Fira Code"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '46px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['30px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['30px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['13px', { lineHeight: '19px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'label-sm': ['11px', { lineHeight: '15px', letterSpacing: '0.4px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['11px', { lineHeight: '15px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&amp;family=DM+Sans:wght@400;500;600&amp;family=Fira+Code:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-[1024px] w-full bg-light-surface flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Contextual Header -->
+    <header class="border-b border-light-outline-variant bg-light-surface-container-low px-page-margin py-gutter-md">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md">
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Back to Clan Ironoak" class="inline-flex items-center justify-center w-9 h-9 rounded-sm bg-light-surface-container text-light-on-surface-variant border border-light-outline-variant hover:text-light-on-surface hover:bg-light-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_back</span>
+          </button>
+          <div>
+            <div class="flex items-center gap-gutter-sm">
+              <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface">Astrid Ironhand</h1>
+              <!-- COMPONENT: badge-legend -->
+              <span data-component-id="badge-legend" data-component-type="badge" data-component-variant="primary" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-primary text-light-on-primary">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm">Notable Legend</span>
+              </span>
+            </div>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Clan Ironoak · Oakhold Town · Master Smith</p>
+          </div>
+        </div>
+
+        <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-sm bg-light-surface-container-high text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container-highest transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-title-md text-light-primary" aria-hidden="true">visibility</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Follow Life Up Close</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main 2-Column Dossier -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-page-margin py-gutter-lg grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+
+      <!-- Left Column: Portrait, Vitals, Mood & Traits (4 cols) -->
+      <aside class="lg:col-span-4 flex flex-col gap-gutter-lg">
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-light-surface-container border border-light-outline-variant overflow-hidden flex flex-col">
+          <div class="relative aspect-square w-full bg-light-surface-container-lowest">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrA4FkjsFHr24HGu20Dk54Pz6ilHlJkZqtUOP9NuNFbMYbGAjEAoyfli3l2ZUZE3-gZABOrwrc4O2x3P180ruX7CbuAe1-i6JmlOcKS9x1KpS8_Hh2nQ32WP8dIpk7AiQTftch9UwE_oD2aBr9emWXoMPz_fV7FsDnXFAP7msI8iSnotHz-8VH4TMC5812BSou7muafHU-btVm2Tn2XLBIMvuYEr88LNcQqfmp_VjMSaWz_pl5LevZO9O3-K1pVWcg8" alt="Portrait of Astrid Ironhand, Master Smith" class="w-full h-full object-cover">
+            <div class="absolute bottom-3 left-3 right-3 flex items-center justify-between bg-light-surface/90 border border-light-outline-variant rounded-sm px-gutter-sm py-gutter-xs">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Adult · Age 34</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-primary tabular-nums">Born Spring Y3</span>
+            </div>
+          </div>
+
+          <div class="p-gutter-lg flex flex-col gap-gutter-md">
+            <!-- Vitals -->
+            <div class="flex flex-col gap-gutter-sm">
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex justify-between">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Health</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-secondary tabular-nums">92%</span>
+                </div>
+                <div class="h-2 rounded-full bg-light-surface-container-highest overflow-hidden">
+                  <div class="h-full bg-light-secondary rounded-full" style="width: 92%"></div>
+                </div>
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex justify-between">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Happiness</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-primary tabular-nums">68%</span>
+                </div>
+                <div class="h-2 rounded-full bg-light-surface-container-highest overflow-hidden">
+                  <div class="h-full bg-light-primary rounded-full" style="width: 68%"></div>
+                </div>
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex justify-between">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Hunger</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface tabular-nums">12%</span>
+                </div>
+                <div class="h-2 rounded-full bg-light-surface-container-highest overflow-hidden">
+                  <div class="h-full bg-light-outline rounded-full" style="width: 12%"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Mood & Reason -->
+            <div class="rounded-sm bg-light-surface-container-low border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Mood: Resolute</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-secondary tabular-nums">+12</span>
+              </div>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant text-pretty">
+                Proud of forging 40 scale hauberks for the Oakhold garrison, though still grieving her brother Torsten.
+              </p>
+            </div>
+
+            <!-- Personal Traits -->
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Personal Traits</span>
+              <div class="flex flex-wrap gap-gutter-sm">
+                <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" role="status" class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-high text-light-on-surface border border-light-outline-variant">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">Steadfast</span>
+                </span>
+                <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" role="status" class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-high text-light-on-surface border border-light-outline-variant">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">Brave</span>
+                </span>
+                <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-sm bg-light-secondary-container text-light-on-secondary-container">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">Master Crafter</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </article>
+      </aside>
+
+      <!-- Right Column: Family Tree, Relationships & Life History (8 cols) -->
+      <section class="lg:col-span-8 flex flex-col gap-gutter-lg">
+
+        <!-- Family Tree -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-light-surface-container border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="border-b border-light-outline-variant pb-gutter-sm">
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Family Tree</h2>
+          </header>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-gutter-md">
+            <!-- Parents -->
+            <div class="flex flex-col gap-gutter-sm">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Parents</span>
+              <div class="rounded-sm bg-light-surface-container-low border border-light-outline-variant p-gutter-sm">
+                <p data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface-variant">Halvar Ironhand</p>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Miner · Died Y21 (Old age)</p>
+              </div>
+              <div class="rounded-sm bg-light-surface-container-low border border-light-outline-variant p-gutter-sm">
+                <p data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Sigrid Stoneweaver</p>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Elder · Age 61</p>
+              </div>
+            </div>
+
+            <!-- Partner & Sibling -->
+            <div class="flex flex-col gap-gutter-sm">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Partner &amp; Kin</span>
+              <div class="rounded-sm bg-light-surface-container-high border border-light-primary p-gutter-sm">
+                <p data-design-text-token="title-md" class="font-title text-title-md text-light-primary">Bram Oakshield</p>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface">Partner · Guard (Age 36)</p>
+              </div>
+              <div class="rounded-sm bg-light-error-container border border-light-error p-gutter-sm">
+                <p data-design-text-token="title-md" class="font-title text-title-md text-light-on-error-container">Torsten Ironhand</p>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-error-container">Brother · Fallen at Red Ford Y24</p>
+              </div>
+            </div>
+
+            <!-- Children -->
+            <div class="flex flex-col gap-gutter-sm">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Children</span>
+              <div class="rounded-sm bg-light-surface-container-low border border-light-outline-variant p-gutter-sm">
+                <p data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Freya Ironhand</p>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Child · Age 9 (Brave)</p>
+              </div>
+              <div class="rounded-sm bg-light-surface-container-low border border-light-outline-variant p-gutter-sm">
+                <p data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Eirik Ironhand</p>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Child · Age 6 (Steadfast)</p>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Relationships -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-light-surface-container border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="border-b border-light-outline-variant pb-gutter-sm">
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Key Relationships</h2>
+          </header>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-gutter-md">
+            <div class="rounded-sm bg-light-surface-container-low border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Bram Oakshield</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-secondary tabular-nums">+84</span>
+              </div>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Devoted Partner · Clan Ironoak</span>
+            </div>
+
+            <div class="rounded-sm bg-light-surface-container-low border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Chief Erik Ironoak</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-secondary tabular-nums">+62</span>
+              </div>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Trusted Friend · Shield-smith</span>
+            </div>
+
+            <div class="rounded-sm bg-light-surface-container-low border border-light-error p-gutter-md flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-light-error">Warlord Kaelen</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-error tabular-nums">-78</span>
+              </div>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Blood Rival · Clan Redwater</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- Life History -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-light-surface-container border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="border-b border-light-outline-variant pb-gutter-sm">
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Life History</h2>
+          </header>
+
+          <ul class="flex flex-col gap-gutter-sm">
+            <li class="flex items-baseline gap-gutter-md">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-primary tabular-nums shrink-0 w-24">Spring Y3</span>
+              <span data-design-text-token="body-lg" class="font-body text-body-lg text-light-on-surface">Born in Oakhold to Halvar Ironhand and Sigrid Stoneweaver.</span>
+            </li>
+            <li class="flex items-baseline gap-gutter-md">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-primary tabular-nums shrink-0 w-24">Summer Y19</span>
+              <span data-design-text-token="body-lg" class="font-body text-body-lg text-light-on-surface">Became a Smith at the Oakhold Great Forge.</span>
+            </li>
+            <li class="flex items-baseline gap-gutter-md">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-primary tabular-nums shrink-0 w-24">Spring Y22</span>
+              <span data-design-text-token="body-lg" class="font-body text-body-lg text-light-on-surface">Wed Bram Oakshield; daughter Freya born the following winter.</span>
+            </li>
+            <li class="flex items-baseline gap-gutter-md">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-error tabular-nums shrink-0 w-24">Autumn Y24</span>
+              <span data-design-text-token="body-lg" class="font-body text-body-lg text-light-on-surface">Lost her brother Torsten in the Battle of Red Ford.</span>
+            </li>
+            <li class="flex items-baseline gap-gutter-md">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-secondary tabular-nums shrink-0 w-24">Winter Y27</span>
+              <span data-design-text-token="body-lg" class="font-body text-body-lg text-light-on-surface">Proclaimed a Clan Legend after forging 40 scale hauberks in a single year.</span>
+            </li>
+          </ul>
+        </article>
+      </section>
+    </main>
+  </div>
+
+
+</body></html>

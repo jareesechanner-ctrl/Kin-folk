@@ -1,0 +1,825 @@
+import {
+  ALL_TRAITS,
+  BUILDINGS,
+  FEMALE_NAMES,
+  MALE_NAMES,
+  SEASON_EFFECTS,
+  TERRAIN_INFO,
+  WEAPON_TIERS,
+} from './constants';
+import { stepAlongGridPath } from './pathfinding';
+import { SeededRNG } from './rng';
+import {
+  Clan,
+  Person,
+  PersonalTrait,
+  PersonJob,
+  Season,
+  Settlement,
+  WorldEvent,
+  WorldState,
+} from './types';
+
+export function nextId(world: WorldState, prefix: string): string {
+  world.nextIdCounter += 1;
+  return `${prefix}_${world.nextIdCounter}`;
+}
+
+export function addEvent(
+  world: WorldState,
+  event: Omit<WorldEvent, 'id' | 'year' | 'season' | 'day'>
+) {
+  world.events.unshift({
+    id: nextId(world, 'evt'),
+    year: world.year,
+    season: world.season,
+    day: world.day,
+    ...event,
+  });
+  if (world.events.length > 140) {
+    world.events.length = 140;
+  }
+}
+
+export function pickTraitsFromClan(clan: Clan, rng: SeededRNG): [PersonalTrait, PersonalTrait] {
+  const t = clan.temperament;
+  const weights: { item: PersonalTrait; weight: number }[] = [
+    { item: 'Brave', weight: 15 + t.aggression * 0.6 + (clan.culture.values === 'Honour' ? 25 : 0) },
+    { item: 'Hot-headed', weight: 10 + t.aggression * 0.5 + (100 - t.loyalty) * 0.2 },
+    { item: 'Ambitious', weight: 12 + t.ambition * 0.7 },
+    { item: 'Loyal', weight: 12 + t.loyalty * 0.7 },
+    { item: 'Kind', weight: 12 + t.openness * 0.5 + (100 - t.aggression) * 0.3 },
+    { item: 'Generous', weight: 10 + t.openness * 0.4 + (clan.culture.values === 'Family' ? 20 : 0) },
+    { item: 'Devout', weight: 8 + t.piety * 0.8 + (clan.culture.values === 'Faith' ? 25 : 0) },
+    { item: 'Clever', weight: 14 + t.cunning * 0.35 + t.industry * 0.25 + (clan.culture.values === 'Knowledge' ? 25 : 0) },
+    { item: 'Cunning', weight: 8 + t.cunning * 0.7 },
+    { item: 'Honest', weight: 10 + (100 - t.cunning) * 0.6 + (clan.culture.values === 'Honour' ? 18 : 0) },
+    { item: 'Greedy', weight: 8 + (100 - t.openness) * 0.2 + (clan.culture.values === 'Wealth' ? 20 : 0) },
+    { item: 'Lazy', weight: 6 + (100 - t.industry) * 0.5 },
+    { item: 'Stoic', weight: 12 + t.industry * 0.4 + t.loyalty * 0.2 },
+    { item: 'Jealous', weight: 6 + (100 - t.loyalty) * 0.4 + t.ambition * 0.2 },
+    { item: 'Curious', weight: 10 + t.openness * 0.4 + (clan.culture.values === 'Knowledge' ? 15 : 0) },
+    { item: 'Stubborn', weight: 10 + (100 - t.openness) * 0.4 },
+  ];
+
+  const first = rng.weightedPick(weights);
+  let second = rng.weightedPick(weights);
+  let guard = 0;
+  while (second === first && guard < 10) {
+    second = rng.weightedPick(weights);
+    guard++;
+  }
+  if (second === first) {
+    second = ALL_TRAITS.find((tr) => tr !== first) || 'Stoic';
+  }
+  return [first, second];
+}
+
+export function inheritTraits(
+  p1: Person,
+  p2: Person,
+  clan: Clan,
+  rng: SeededRNG
+): [PersonalTrait, PersonalTrait] {
+  const pool = [...p1.traits, ...p2.traits];
+  const t1 = rng.chance(0.75) ? rng.pick(pool) : pickTraitsFromClan(clan, rng)[0];
+  let t2 = rng.chance(0.65) ? rng.pick(pool) : pickTraitsFromClan(clan, rng)[1];
+  if (t2 === t1) {
+    t2 = pickTraitsFromClan(clan, rng).find((t) => t !== t1) || 'Stoic';
+  }
+  return [t1, t2];
+}
+
+export function generateName(gender: 'F' | 'M', rng: SeededRNG): string {
+  const raw = gender === 'F' ? rng.pick(FEMALE_NAMES) : rng.pick(MALE_NAMES);
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
+}
+
+export function createPerson(
+  world: WorldState,
+  opts: {
+    clan: Clan;
+    settlement: Settlement;
+    age: number;
+    gender?: 'F' | 'M';
+    job?: PersonJob;
+    parents?: [string, string] | null;
+    traits?: [PersonalTrait, PersonalTrait];
+    isNotable?: boolean;
+    notableTitle?: string;
+    heroOrVillain?: 'hero' | 'villain' | null;
+    history?: string[];
+  },
+  rng: SeededRNG
+): Person {
+  const gender = opts.gender ?? (rng.chance(0.5) ? 'F' : 'M');
+  const name = generateName(gender, rng);
+  const birthYear = Math.max(1, world.year - opts.age);
+  const traits = opts.traits ?? pickTraitsFromClan(opts.clan, rng);
+  const job: PersonJob =
+    opts.job ?? (opts.age < 16 ? 'child' : opts.age >= 58 ? 'elder' : 'farmer');
+
+  const person: Person = {
+    id: nextId(world, 'per'),
+    name,
+    age: opts.age,
+    birthYear,
+    birthSeason: world.season,
+    gender,
+    clanId: opts.clan.id,
+    settlementId: opts.settlement.id,
+    homeTile: { r: opts.settlement.centerR, c: opts.settlement.centerC },
+    workTile: { r: opts.settlement.centerR, c: opts.settlement.centerC },
+    parents: opts.parents ?? null,
+    partnerId: null,
+    childrenIds: [],
+    job,
+    health: rng.int(80, 100),
+    happiness: rng.int(62, 84),
+    hunger: rng.int(0, 15),
+    moodReason: 'Settled in the hearthlands',
+    traits,
+    relationships: [],
+    history: opts.history ?? [`Born in ${opts.settlement.name} (Y${birthYear}).`],
+    isNotable: opts.isNotable ?? false,
+    notableTitle: opts.notableTitle,
+    heroOrVillain: opts.heroOrVillain ?? null,
+    kills: 0,
+    buildingsBuilt: 0,
+    illnessDays: 0,
+    pos: {
+      r: opts.settlement.centerR,
+      c: opts.settlement.centerC,
+      targetR: opts.settlement.centerR,
+      targetC: opts.settlement.centerC,
+      stepProgress: rng.next(),
+    },
+    alive: true,
+  };
+
+  world.people[person.id] = person;
+  return person;
+}
+
+export function getClanPeople(world: WorldState, clanId: string): Person[] {
+  return Object.values(world.people).filter((p) => p.alive && p.clanId === clanId);
+}
+
+export function getSettlementPeople(world: WorldState, settlementId: string): Person[] {
+  return Object.values(world.people).filter((p) => p.alive && p.settlementId === settlementId);
+}
+
+export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: SeededRNG) {
+  const members = getClanPeople(world, clan.id);
+  if (members.length === 0) return;
+
+  const clanBuildings = [];
+  for (let r = 0; r < world.gridSize; r++) {
+    for (let c = 0; c < world.gridSize; c++) {
+      const b = world.grid[r][c].building;
+      if (b && b.clanId === clan.id) {
+        clanBuildings.push(b);
+      }
+    }
+  }
+
+  const houses = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'house' || b.type === 'longhouse'));
+  const unfinished = clanBuildings.filter((b) => b.stage !== 'complete');
+  const farms = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'farm' || b.type === 'granary'));
+  const lumber = clanBuildings.filter((b) => b.stage === 'complete' && b.type === 'lumber_camp');
+  const mines = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'mine' || b.type === 'quarry'));
+  const smithies = clanBuildings.filter((b) => b.stage === 'complete' && b.type === 'smithy');
+  const markets = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'market' || b.type === 'docks'));
+  const healers = clanBuildings.filter((b) => b.stage === 'complete' && b.type === 'healer_hut');
+  const temples = clanBuildings.filter((b) => b.stage === 'complete' && b.type === 'temple');
+  const barracks = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'barracks' || b.type === 'watchtower'));
+  const workshops = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'workshop' || b.type === 'tavern'));
+
+  const way = clan.culture.wayOfLife;
+  const inArmy = new Set<string>();
+  for (const army of world.armies) {
+    if (army.clanId === clan.id) {
+      army.warriorIds.forEach((id) => inArmy.add(id));
+    }
+  }
+
+  const clearingSites: { r: number; c: number }[] = [];
+  for (let r = 0; r < world.gridSize; r++) {
+    for (let c = 0; c < world.gridSize; c++) {
+      const ct = world.grid[r][c].clearingTask;
+      if (ct && ct.clanId === clan.id) clearingSites.push({ r, c });
+    }
+  }
+
+  let assignedBuilders = 0;
+  let assignedClearers = 0;
+  const maxBuilders = unfinished.length > 0 ? Math.min(4, Math.max(2, unfinished.length * 2)) : 0;
+  const maxClearers = clearingSites.length > 0 ? Math.min(3, clearingSites.length * 2) : 0;
+
+  let houseIdx = 0;
+  for (const p of members) {
+    const s = world.settlements[p.settlementId];
+    if (houses.length > 0) {
+      const h = houses[houseIdx % houses.length];
+      p.homeTile = { r: h.r, c: h.c };
+      houseIdx++;
+    } else if (s) {
+      p.homeTile = { r: s.centerR, c: s.centerC };
+    }
+
+    if (p.age < 16) {
+      p.job = 'child';
+      p.workTile = p.homeTile;
+      continue;
+    }
+
+    if (p.id === clan.leaderId) {
+      p.job = 'chief';
+      const hall = clanBuildings.find((b) => b.type === 'longhouse');
+      p.workTile = hall ? { r: hall.r, c: hall.c } : p.homeTile;
+      continue;
+    }
+
+    if (inArmy.has(p.id)) {
+      p.job = 'warrior';
+      continue;
+    }
+
+    if (p.age >= 58 && p.job !== 'chief' && rng.chance(0.5)) {
+      p.job = 'elder';
+      p.workTile = p.homeTile;
+      continue;
+    }
+
+    // Builders if construction is pending
+    if (unfinished.length > 0 && (assignedBuilders < maxBuilders || p.job === 'builder' || rng.chance(0.25))) {
+      const target = unfinished[assignedBuilders % unfinished.length];
+      p.job = 'builder';
+      p.workTile = { r: target.r, c: target.c };
+      assignedBuilders++;
+      continue;
+    }
+
+    // Land clearing crew (woodcutters/builders) when Clear Land tasks are active
+    if (clearingSites.length > 0 && assignedClearers < maxClearers) {
+      const target = clearingSites[assignedClearers % clearingSites.length];
+      p.job = world.grid[target.r][target.c].terrain === 'forest' ? 'woodcutter' : 'builder';
+      p.workTile = { r: target.r, c: target.c };
+      assignedClearers++;
+      continue;
+    }
+
+    // Food crisis priority
+    const lowFood = clan.stockpile.food < members.length * 6;
+    const foodSites = [...farms, ...markets];
+    if (lowFood && foodSites.length > 0 && rng.chance(0.65)) {
+      const f = rng.pick(foodSites);
+      p.job = f.type === 'docks' || f.type === 'market' ? 'trader' : 'farmer';
+      p.workTile = { r: f.r, c: f.c };
+      continue;
+    }
+
+    // Timber shortage priority
+    const lowWood = clan.stockpile.wood < members.length * 3;
+    if (lowWood && lumber.length > 0 && rng.chance(0.45)) {
+      const l = rng.pick(lumber);
+      p.job = 'woodcutter';
+      p.workTile = { r: l.r, c: l.c };
+      continue;
+    }
+
+    // Pick weighted role based on available buildings & clan way of life
+    const roleOptions: { item: { job: PersonJob; tile: { r: number; c: number } }; weight: number }[] = [];
+    if (farms.length > 0) {
+      const f = rng.pick(farms);
+      roleOptions.push({ item: { job: 'farmer', tile: { r: f.r, c: f.c } }, weight: way === 'Farmers' || way === 'Herders' ? 50 : 34 });
+    }
+    if (lumber.length > 0) {
+      const l = rng.pick(lumber);
+      roleOptions.push({ item: { job: 'woodcutter', tile: { r: l.r, c: l.c } }, weight: way === 'Hunters' ? 28 : 20 });
+    }
+    if (mines.length > 0) {
+      const m = rng.pick(mines);
+      roleOptions.push({ item: { job: 'miner', tile: { r: m.r, c: m.c } }, weight: way === 'Miners' ? 36 : 16 });
+    }
+    if (smithies.length > 0) {
+      const sm = rng.pick(smithies);
+      roleOptions.push({ item: { job: 'smith', tile: { r: sm.r, c: sm.c } }, weight: way === 'Smiths' ? 32 : 12 });
+    }
+    if (markets.length > 0) {
+      const mk = rng.pick(markets);
+      roleOptions.push({ item: { job: 'trader', tile: { r: mk.r, c: mk.c } }, weight: way === 'Traders' || way === 'Seafarers' ? 40 : 16 });
+    }
+    if (healers.length > 0) {
+      const hl = rng.pick(healers);
+      roleOptions.push({ item: { job: 'healer', tile: { r: hl.r, c: hl.c } }, weight: 10 });
+    }
+    if (temples.length > 0) {
+      const tp = rng.pick(temples);
+      roleOptions.push({ item: { job: 'priest', tile: { r: tp.r, c: tp.c } }, weight: 8 + clan.temperament.piety * 0.25 });
+    }
+    if (barracks.length > 0) {
+      const br = rng.pick(barracks);
+      roleOptions.push({ item: { job: 'warrior', tile: { r: br.r, c: br.c } }, weight: 10 + clan.temperament.aggression * 0.22 });
+    }
+    if (workshops.length > 0) {
+      const ws = rng.pick(workshops);
+      roleOptions.push({ item: { job: 'crafter', tile: { r: ws.r, c: ws.c } }, weight: 12 });
+    }
+
+    if (roleOptions.length > 0) {
+      const chosen = rng.weightedPick(roleOptions);
+      p.job = chosen.job;
+      p.workTile = chosen.tile;
+    } else if (s) {
+      // Gather from natural nearby land
+      p.job = way === 'Miners' ? 'miner' : way === 'Hunters' ? 'woodcutter' : 'farmer';
+      p.workTile = { r: s.centerR, c: s.centerC };
+    }
+  }
+}
+
+export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
+  const sfx = SEASON_EFFECTS[world.season];
+
+  // Track healer/granary/tavern/temple capacity per clan
+  const healerCountByClan: Record<string, number> = {};
+  const granaryCountByClan: Record<string, number> = {};
+  const tavernByClan: Record<string, boolean> = {};
+  const templeByClan: Record<string, boolean> = {};
+
+  for (let r = 0; r < world.gridSize; r++) {
+    for (let c = 0; c < world.gridSize; c++) {
+      const b = world.grid[r][c].building;
+      if (!b || b.stage !== 'complete') continue;
+      if (b.type === 'healer_hut') healerCountByClan[b.clanId] = (healerCountByClan[b.clanId] || 0) + 1;
+      if (b.type === 'granary') granaryCountByClan[b.clanId] = (granaryCountByClan[b.clanId] || 0) + 1;
+      if (b.type === 'tavern') tavernByClan[b.clanId] = true;
+      if (b.type === 'temple') templeByClan[b.clanId] = true;
+    }
+  }
+
+  const allLiving = Object.values(world.people).filter((p) => p.alive);
+
+  for (const p of allLiving) {
+    const clan = world.clans[p.clanId];
+    if (!clan || !clan.alive) continue;
+    const settlement = world.settlements[p.settlementId];
+
+    // 1. Eating & Hunger
+    if (clan.stockpile.food >= 0.28) {
+      clan.stockpile.food -= 0.28;
+      p.hunger = Math.max(0, p.hunger - 14);
+    } else {
+      clan.stockpile.food = 0;
+      p.hunger = Math.min(100, p.hunger + 5);
+    }
+
+    // 2. Work production (if adult & not marching in army)
+    const isMarching = world.armies.some((a) => a.warriorIds.includes(p.id));
+    if (p.age >= 16 && !isMarching && p.illnessDays <= 0) {
+      const industryMult = 0.8 + (clan.temperament.industry / 100) * 0.5;
+      const traitMult = p.traits.includes('Lazy') ? 0.8 : p.traits.includes('Clever') || p.traits.includes('Stoic') ? 1.2 : 1.0;
+      const happyMult = 0.8 + (p.happiness / 100) * 0.35;
+      const blessMult = settlement && settlement.blessedHarvestDays > 0 ? 1.8 : 1.0;
+      const granaryBonus = 1 + Math.min(0.45, (granaryCountByClan[p.clanId] || 0) * 0.18);
+      const wt = p.workTile ? world.grid[p.workTile.r]?.[p.workTile.c] : null;
+      const tileRich = wt?.resourceAmount ? 0.85 + wt.resourceAmount / 180 : 1.0;
+      const eff = industryMult * traitMult * happyMult * tileRich;
+
+      let foodProducedToday = 0;
+
+      if (wt?.clearingTask && wt.clearingTask.clanId === clan.id && (p.job === 'woodcutter' || p.job === 'builder')) {
+        wt.clearingTask.progress = Math.min(100, wt.clearingTask.progress + 14 * eff * sfx.buildSpeedMult);
+        if (wt.clearingTask.progress >= 100) {
+          const oldTerrain = wt.terrain;
+          wt.terrain = 'grassland';
+          wt.elevation = TERRAIN_INFO.grassland.elevation;
+          wt.visualTileId = rng.pick(TERRAIN_INFO.grassland.tileVariants);
+          wt.resource = 'food';
+          wt.resourceAmount = 75;
+          wt.clearingTask = null;
+          if (oldTerrain === 'forest') clan.stockpile.wood += 14;
+          else {
+            clan.stockpile.clay += 8;
+            clan.stockpile.herbs += 5;
+          }
+          addEvent(world, {
+            category: 'clan',
+            title: `${clan.name} clears ${oldTerrain}`,
+            description: `${p.name} and ${clan.name}'s workers cleared ${oldTerrain} at (${wt.r}, ${wt.c}) into open farmland.`,
+            clanId: clan.id,
+            personId: p.id,
+            r: wt.r,
+            c: wt.c,
+          });
+          p.workTile = settlement ? { r: settlement.centerR, c: settlement.centerC } : p.homeTile;
+        }
+      } else if (p.job === 'farmer') {
+        const wayBonus = clan.culture.wayOfLife === 'Farmers' || clan.culture.wayOfLife === 'Herders' ? 1.25 : 1.0;
+        const dockBonus = wt?.terrain === 'coast' || wt?.terrain === 'river' ? 1.15 : 1.0;
+        foodProducedToday += 1.28 * sfx.foodYieldMult * eff * wayBonus * dockBonus * blessMult * granaryBonus;
+        if (wt?.resource === 'herbs') clan.stockpile.herbs += 0.08 * eff;
+      } else if (p.job === 'woodcutter') {
+        clan.stockpile.wood += 1.15 * eff;
+        if (wt?.terrain === 'forest' || clan.culture.wayOfLife === 'Hunters') {
+          foodProducedToday += 0.42 * eff; // wild game
+        }
+        if (wt?.resource === 'herbs') clan.stockpile.herbs += 0.06 * eff;
+      } else if (p.job === 'miner') {
+        const wayBonus = clan.culture.wayOfLife === 'Miners' ? 1.3 : 1.0;
+        clan.stockpile.stone += 0.48 * eff * wayBonus;
+        if (wt?.terrain === 'mountains' || wt?.resource === 'iron') {
+          clan.stockpile.iron += 0.28 * eff * wayBonus;
+        }
+        if (wt?.resource === 'clay' || wt?.terrain === 'hills') {
+          clan.stockpile.clay += 0.22 * eff;
+        }
+        if (wt?.resource === 'gold') {
+          clan.stockpile.gold += 0.18 * eff;
+        }
+        if (clan.stockpile.food < 12) foodProducedToday += 0.22 * eff; // highland foraging
+      } else if (p.job === 'smith') {
+        if (clan.stockpile.iron >= 0.15) {
+          clan.stockpile.iron -= 0.12;
+          clan.stockpile.gold += 0.34 * eff;
+          // Develop better weapons & armor at the forge
+          if ((clan.weaponTier || 0) < 3) {
+            const smithMult = clan.culture.wayOfLife === 'Smiths' ? 1.45 : 1.0;
+            clan.weaponProgress = (clan.weaponProgress || 0) + 1.8 * eff * smithMult;
+          }
+        } else {
+          clan.stockpile.stone += 0.18 * eff;
+          if ((clan.weaponTier || 0) < 1) {
+            clan.weaponProgress = (clan.weaponProgress || 0) + 0.8 * eff;
+          }
+        }
+      } else if (p.job === 'trader') {
+        const wayBonus = clan.culture.wayOfLife === 'Traders' || clan.culture.wayOfLife === 'Seafarers' ? 1.35 : 1.0;
+        clan.stockpile.gold += 0.45 * eff * wayBonus;
+        if (wt?.terrain === 'coast' || wt?.terrain === 'river' || clan.culture.wayOfLife === 'Seafarers') {
+          foodProducedToday += 0.92 * eff * blessMult; // coastal fishing & grain cargo
+        } else {
+          foodProducedToday += 0.35 * eff;
+        }
+      } else if (p.job === 'crafter') {
+        if (clan.stockpile.clay >= 0.1) {
+          clan.stockpile.clay -= 0.08;
+          clan.stockpile.gold += 0.3 * eff;
+        } else {
+          clan.stockpile.wood += 0.2 * eff;
+        }
+        if ((clan.weaponTier || 0) < 2 && clan.stockpile.iron >= 5) {
+          clan.weaponProgress = (clan.weaponProgress || 0) + 0.65 * eff;
+        }
+      } else if (p.job === 'healer') {
+        clan.stockpile.herbs += 0.14 * eff;
+      } else if (p.job === 'builder' && p.workTile) {
+        const b = world.grid[p.workTile.r]?.[p.workTile.c]?.building;
+        if (b && b.stage !== 'complete') {
+          const buildGain = 5.4 * eff * sfx.buildSpeedMult;
+          b.progress = Math.min(100, b.progress + buildGain);
+          if (b.progress >= 100) {
+            b.stage = 'complete';
+            p.buildingsBuilt += 1;
+            const bSpec = BUILDINGS[b.type];
+            addEvent(world, {
+              category: 'clan',
+              title: `${bSpec.label} built in ${settlement?.name || clan.name}`,
+              description: `${p.name} and ${clan.name}'s builders finished constructing a ${bSpec.label.toLowerCase()}.`,
+              clanId: clan.id,
+              personId: p.id,
+              r: b.r,
+              c: b.c,
+            });
+            if (p.buildingsBuilt >= 3 && !p.isNotable) {
+              p.isNotable = true;
+              p.notableTitle = 'Master Builder';
+              p.history.push(`Honoured as Master Builder after raising ${bSpec.label} (Y${world.year}).`);
+            }
+            // Look for next incomplete building in clan right away
+            let nextSite: { r: number; c: number } | null = null;
+            for (let rr = 0; rr < world.gridSize && !nextSite; rr++) {
+              for (let cc = 0; cc < world.gridSize && !nextSite; cc++) {
+                const nb = world.grid[rr][cc].building;
+                if (nb && nb.clanId === clan.id && nb.stage !== 'complete') {
+                  nextSite = { r: rr, c: cc };
+                }
+              }
+            }
+            if (nextSite) {
+              p.workTile = nextSite;
+            } else {
+              p.job = 'farmer';
+              p.workTile = settlement ? { r: settlement.centerR, c: settlement.centerC } : p.homeTile;
+            }
+          } else if (b.progress >= 65) {
+            b.stage = 'finishing';
+          } else if (b.progress >= 25) {
+            b.stage = 'framing';
+          }
+        }
+      } else if (p.job === 'warrior') {
+        // Warriors drilling with iron slowly advance early weapon readiness
+        if ((clan.weaponTier || 0) < 1 && clan.stockpile.iron >= 4) {
+          clan.weaponProgress = (clan.weaponProgress || 0) + 0.45 * eff;
+        }
+      } else if (clan.stockpile.food < 15) {
+        // Emergency subsistence foraging by chiefs/guards/elders when granary is empty
+        foodProducedToday += 0.25 * eff * sfx.foodYieldMult;
+      }
+
+      if ((clan.weaponProgress || 0) >= 100 && (clan.weaponTier || 0) < 3) {
+        clan.weaponTier = (clan.weaponTier || 0) + 1;
+        clan.weaponProgress = 0;
+        const tierSpec = WEAPON_TIERS[clan.weaponTier];
+        if (tierSpec) {
+          addEvent(world, {
+            category: 'clan',
+            title: `${clan.name} develops ${tierSpec.name}`,
+            description: `${clan.name}'s forges mastered ${tierSpec.name} (+${tierSpec.bonusPct}% battle strength).`,
+            clanId: clan.id,
+            personId: p.id,
+            r: settlement?.centerR,
+            c: settlement?.centerC,
+          });
+          p.history.push(`Forged ${tierSpec.name} for ${clan.name} (Y${world.year}).`);
+        }
+      }
+
+      if (foodProducedToday > 0) {
+        clan.stockpile.food += foodProducedToday;
+        clan.yearlyFoodProduced = (clan.yearlyFoodProduced || 0) + foodProducedToday;
+      }
+    }
+
+    // 3. Winter wood burning
+    if (world.season === 'Winter') {
+      if (clan.stockpile.wood >= sfx.woodBurnPerPerson) {
+        clan.stockpile.wood -= sfx.woodBurnPerPerson;
+      } else {
+        p.health -= 0.35;
+      }
+    }
+
+    // 4. Illness & Healing
+    const plagueMult = settlement && settlement.plagueDays > 0 ? 4.5 : 1.0;
+    const healerBonus = (healerCountByClan[p.clanId] || 0) * 0.015;
+    if (p.illnessDays <= 0) {
+      if (rng.chance(sfx.illnessRisk * plagueMult * (p.hunger > 60 ? 1.5 : 0.6))) {
+        p.illnessDays = rng.int(5, 12);
+      }
+    } else {
+      p.illnessDays -= 1;
+      const herbHeal = clan.stockpile.herbs >= 0.2 ? 0.07 : 0;
+      if (herbHeal > 0) clan.stockpile.herbs -= 0.08;
+      if (rng.chance(0.1 + healerBonus + herbHeal)) {
+        p.illnessDays = 0;
+        p.health = Math.min(100, p.health + 8);
+      } else {
+        p.health -= p.age > 55 ? 1.6 : 0.9;
+      }
+    }
+
+    if (p.hunger > 85) {
+      p.health -= 0.9;
+    } else if (p.hunger < 25 && p.illnessDays <= 0) {
+      p.health = Math.min(100, p.health + 0.8);
+    }
+
+    // 5. Happiness & Mood Reason
+    let targetHappy = 62 + sfx.moraleDelta + (clan.moraleBonusDays > 0 ? clan.moraleBonus : 0);
+    let reason = 'Content with daily rhythms';
+
+    if (p.hunger > 60) {
+      targetHappy -= 30;
+      reason = 'Hungry from dwindling granaries';
+    } else if (p.illnessDays > 0) {
+      targetHappy -= 22;
+      reason = 'Suffering from seasonal sickness';
+    } else if (isMarching) {
+      targetHappy -= 12;
+      reason = 'Marching on campaign far from home';
+    } else {
+      if (tavernByClan[p.clanId]) targetHappy += 8;
+      if (templeByClan[p.clanId] && clan.temperament.piety > 45) targetHappy += 7;
+      if (p.partnerId) {
+        targetHappy += 8;
+        reason = 'Warmth of hearth and family';
+      }
+      if (world.season === 'Summer' || world.season === 'Autumn') {
+        reason = 'Prospering in the bright season';
+      } else if (world.season === 'Winter') {
+        reason = 'Enduring the winter frost';
+      }
+    }
+
+    if (p.traits.includes('Kind') || p.traits.includes('Stoic')) targetHappy += 5;
+    if (p.traits.includes('Jealous') || p.traits.includes('Hot-headed')) targetHappy -= 5;
+
+    p.happiness = Math.max(5, Math.min(100, p.happiness + (targetHappy - p.happiness) * 0.15));
+    p.moodReason = reason;
+
+    // 6. 2D Isometric grid pathfinding commute (home <-> work / settlement patrol)
+    const workPhase = (world.day % 6) < 4;
+    let dest = workPhase && p.workTile ? p.workTile : (p.homeTile ?? p.workTile);
+    if (dest && p.homeTile && dest.r === p.homeTile.r && dest.c === p.homeTile.c && settlement) {
+      // Stroll across nearby settlement territory tiles so folk never stay frozen on one axis
+      if (world.day % 5 === (p.birthYear % 5)) {
+        const candR = Math.max(0, Math.min(world.gridSize - 1, settlement.centerR + rng.int(-2, 2)));
+        const candC = Math.max(0, Math.min(world.gridSize - 1, settlement.centerC + rng.int(-2, 2)));
+        const candTile = world.grid[candR]?.[candC];
+        if (
+          candTile &&
+          candTile.terrain !== 'lake' &&
+          candTile.terrain !== 'mountains' &&
+          candTile.terrain !== 'river' &&
+          candTile.ownerClanId === p.clanId
+        ) {
+          dest = { r: candR, c: candC };
+        }
+      }
+    }
+    if (dest) {
+      p.pos.targetR = dest.r;
+      p.pos.targetC = dest.c;
+      const distToGoal = Math.hypot(dest.r - p.pos.r, dest.c - p.pos.c);
+      if (distToGoal > 0.25) {
+        stepAlongGridPath(world, p.pos, dest.r, dest.c, 0.55 * sfx.travelSpeedMult, p.pos, {
+          moverClanId: p.clanId,
+        });
+      } else {
+        // Gentle 2D wander around current tile in both r & c
+        const drW = (rng.next() - 0.5) * 0.32;
+        const dcW = (rng.next() - 0.5) * 0.32;
+        p.pos.r = Math.max(0, Math.min(world.gridSize - 1, dest.r + drW));
+        p.pos.c = Math.max(0, Math.min(world.gridSize - 1, dest.c + dcW));
+      }
+    }
+
+    // 7. Death check (old age, starvation, sickness, rare accident)
+    let deathCause: string | null = null;
+    if (p.health <= 0) {
+      deathCause = p.hunger > 65 ? 'starvation' : p.illnessDays > 0 ? 'illness' : 'failing health';
+    } else if (p.age >= 68 && rng.chance((p.age - 65) * 0.0045)) {
+      deathCause = 'old age';
+    } else if ((p.job === 'miner' || p.job === 'woodcutter') && rng.chance(0.0005)) {
+      deathCause = p.job === 'miner' ? 'a mine cave-in' : 'a felling accident';
+    }
+
+    if (deathCause) {
+      killPerson(world, p, deathCause);
+    }
+  }
+}
+
+export function killPerson(world: WorldState, person: Person, cause: string) {
+  if (!person.alive) return;
+  person.alive = false;
+  person.deathInfo = { year: world.year, season: world.season, cause };
+  person.history.push(`Died of ${cause} in ${world.season} Y${world.year} at age ${person.age}.`);
+
+  // Ripple grief through partner and children
+  if (person.partnerId) {
+    const partner = world.people[person.partnerId];
+    if (partner && partner.alive) {
+      partner.partnerId = null;
+      partner.happiness = Math.max(5, partner.happiness - 25);
+      partner.moodReason = `Grieving the loss of ${person.name}`;
+      partner.history.push(`Lost partner ${person.name} to ${cause} (Y${world.year}).`);
+    }
+  }
+  for (const cid of person.childrenIds) {
+    const child = world.people[cid];
+    if (child && child.alive) {
+      child.happiness = Math.max(10, child.happiness - 15);
+      child.history.push(`Lost parent ${person.name} (${cause}, Y${world.year}).`);
+    }
+  }
+
+  const clan = world.clans[person.clanId];
+  if (person.isNotable || person.id === clan?.leaderId) {
+    addEvent(world, {
+      category: 'life',
+      title: `${person.name} passes away`,
+      description: `${person.notableTitle || 'Clan leader'} ${person.name} of ${clan?.name || 'the clan'} died of ${cause} at age ${person.age}.`,
+      clanId: person.clanId,
+      personId: person.id,
+      r: person.pos.r | 0,
+      c: person.pos.c | 0,
+    });
+  }
+}
+
+export function stepPeopleSeasonal(world: WorldState, rng: SeededRNG) {
+  const sfx = SEASON_EFFECTS[world.season];
+  const living = Object.values(world.people).filter((p) => p.alive);
+
+  // 1. Aging on matching birth season
+  for (const p of living) {
+    if (p.birthSeason === world.season) {
+      p.age += 1;
+      if (p.age === 16) {
+        p.job = 'farmer';
+        p.history.push(`Came of age in ${world.season} Y${world.year}.`);
+      } else if (p.age === 58) {
+        p.history.push(`Entered elderhood in Y${world.year}.`);
+      }
+    }
+  }
+
+  // 2. Intra-clan marriages & friendships & births
+  for (const clan of Object.values(world.clans)) {
+    if (!clan.alive) continue;
+    const members = getClanPeople(world, clan.id);
+    const adults = members.filter((p) => p.age >= 18 && p.age <= 48);
+
+    // Pair singles
+    const singles = adults.filter((p) => !p.partnerId);
+    const shuffled = rng.shuffle(singles);
+    for (let i = 0; i + 1 < shuffled.length; i += 2) {
+      const a = shuffled[i];
+      const b = shuffled[i + 1];
+      if (a.parents && b.parents && a.parents[0] === b.parents[0]) continue; // avoid siblings
+      if (rng.chance(0.45)) {
+        a.partnerId = b.id;
+        b.partnerId = a.id;
+        a.history.push(`Wed ${b.name} in ${world.season} Y${world.year}.`);
+        b.history.push(`Wed ${a.name} in ${world.season} Y${world.year}.`);
+        const s = world.settlements[a.settlementId];
+        if (s) s.recentWeddingDays = 20;
+      }
+    }
+
+    // Births from married couples
+    const housingCap = countClanHousing(world, clan.id);
+    const foodPerCapita = clan.stockpile.food / Math.max(1, members.length);
+    if (foodPerCapita >= 3 && members.length < housingCap + 8 && members.length < 130) {
+      const pairedWomen = members.filter(
+        (p) => p.gender === 'F' && p.age >= 18 && p.age <= 42 && p.partnerId && world.people[p.partnerId]?.alive
+      );
+      for (const mom of pairedWomen) {
+        if (mom.childrenIds.length >= 4) continue;
+        if (rng.chance(0.14 * sfx.birthMult)) {
+          const dad = world.people[mom.partnerId!]!;
+          const s = world.settlements[mom.settlementId] || Object.values(world.settlements).find((x) => x.clanId === clan.id);
+          if (!s) continue;
+          const child = createPerson(
+            world,
+            {
+              clan,
+              settlement: s,
+              age: 0,
+              job: 'child',
+              parents: [mom.id, dad.id],
+              traits: inheritTraits(mom, dad, clan, rng),
+              history: [`Born to ${mom.name} & ${dad.name} in ${s.name} (${world.season} Y${world.year}).`],
+            },
+            rng
+          );
+          mom.childrenIds.push(child.id);
+          dad.childrenIds.push(child.id);
+          if (clan.leaderId === mom.id || clan.leaderId === dad.id) {
+            addEvent(world, {
+              category: 'life',
+              title: `Heir born to ${clan.name}`,
+              description: `${child.name} was born to ${mom.name} and ${dad.name} in ${s.name}.`,
+              clanId: clan.id,
+              personId: child.id,
+              r: s.centerR,
+              c: s.centerC,
+            });
+          }
+        }
+      }
+    }
+
+    // Social bonds (friend / rival)
+    if (members.length >= 3 && rng.chance(0.45)) {
+      const a = rng.pick(members);
+      const b = rng.pick(members);
+      if (a.id !== b.id && a.partnerId !== b.id && !a.relationships.some((r) => r.targetId === b.id)) {
+        const compatible =
+          (a.traits.includes('Kind') || b.traits.includes('Kind') || a.traits[0] === b.traits[0]);
+        const rType = compatible && rng.chance(0.7) ? 'friend' : 'rival';
+        a.relationships.push({ targetId: b.id, type: rType });
+        b.relationships.push({ targetId: a.id, type: rType });
+      }
+    }
+  }
+}
+
+export function countClanHousing(world: WorldState, clanId: string): number {
+  let cap = 6; // base camp shelter
+  for (let r = 0; r < world.gridSize; r++) {
+    for (let c = 0; c < world.gridSize; c++) {
+      const b = world.grid[r][c].building;
+      if (b && b.clanId === clanId && b.stage === 'complete') {
+        if (b.type === 'house') cap += 6;
+        else if (b.type === 'longhouse') cap += 6;
+        else if (b.type === 'barracks' || b.type === 'tavern') cap += 2;
+      }
+    }
+  }
+  return cap;
+}

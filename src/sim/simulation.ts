@@ -3,6 +3,7 @@ import { updateRealmShares, updateSettlementStages, updateTerritory } from './bu
 import { evaluateClanAi, executeSelfBuild } from './clanAi';
 import { DAYS_PER_SEASON, MAX_DIVINE_FAVOUR, SEASONS } from './constants';
 import { stepDiplomacySeasonal } from './diplomacy';
+import { stepEcologyDaily, syncEcologyEntities } from './ecology';
 import { triggerEmergentEvents, writeSeasonalChronicle } from './events';
 import { stepForestRegrowth } from './forest';
 import {
@@ -15,7 +16,18 @@ import {
 } from './people';
 import { SeededRNG } from './rng';
 import { WorldState } from './types';
+import { ensureUtilityFields } from './utilityAi';
 import { collapseClan, stepArmiesDaily } from './war';
+
+export function hydrateWorldState(world: WorldState): WorldState {
+  if (!world.storySeed) world.storySeed = 'iron_valley';
+  if (!world.creatures) world.creatures = [];
+  if (!world.caravans) world.caravans = [];
+  for (const p of Object.values(world.people)) {
+    ensureUtilityFields(p);
+  }
+  return world;
+}
 
 export const SAVE_SLOT_PREFIX = 'kinsfolk_save_slot_';
 export const ACTIVE_SLOT_KEY = 'kinsfolk_active_slot';
@@ -60,6 +72,7 @@ export function stepDay(world: WorldState): boolean {
 
   stepPeopleDaily(world, rng);
   stepArmiesDaily(world, rng);
+  stepEcologyDaily(world, rng);
 
   // Check if any clan lost all members
   for (const clan of Object.values(world.clans)) {
@@ -83,6 +96,7 @@ export function stepDay(world: WorldState): boolean {
       }
     }
     updateSettlementStages(world);
+    syncEcologyEntities(world, rng);
   }
 
   world.day += 1;
@@ -115,6 +129,7 @@ export function stepSeason(world: WorldState, rng: SeededRNG) {
   stepForestRegrowth(world);
   updateSettlementStages(world);
   updateTerritory(world);
+  syncEcologyEntities(world, rng);
 
   for (const clan of Object.values(world.clans)) {
     if (!clan.alive) continue;
@@ -226,7 +241,10 @@ export function loadWorldFromSlot(slot: number): WorldState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     const world: WorldState | undefined = parsed?.world;
-    if (world) updateRealmShares(world);
+    if (world) {
+      hydrateWorldState(world);
+      updateRealmShares(world);
+    }
     return world ?? null;
   } catch {
     return null;

@@ -8,10 +8,12 @@ import {
   issueClearLandTask,
   placeBuilding,
   updateTerritory,
+  upgradeDirtRoadsToCobble,
   upgradeWall,
 } from './buildings';
 import { BUILDINGS, SETTLEMENT_NAMES, STAGE_ORDER, TERRAIN_INFO } from './constants';
 import { declareWar, distanceBetweenClans, getRelation } from './diplomacy';
+import { dispatchTradeCaravan } from './ecology';
 import { addEvent, countClanHousing, getClanPeople, nextId } from './people';
 import { SeededRNG } from './rng';
 import {
@@ -313,11 +315,36 @@ export function evaluateClanAi(world: WorldState, clan: Clan, rng: SeededRNG) {
   // Execute actions!
   if (clan.selfBuild) {
     executeSelfBuild(world, clan, capital, rng);
+    if (clan.stockpile.stone >= 12) {
+      upgradeDirtRoadsToCobble(world, clan, 2);
+    }
   }
 
-  // Expansion: Found second settlement if crowded + ambitious
+  // Dispatch real trade caravans when a friendly/neutral partner exists and clan has surplus goods
+  if (rng.chance(0.45)) {
+    const partners = Object.values(world.clans).filter((other) => {
+      if (!other.alive || other.id === clan.id) return false;
+      const rel = getRelation(world, clan.id, other.id);
+      return rel.state === 'friendly' || rel.state === 'allied' || (rel.state === 'neutral' && rel.opinion >= 0);
+    });
+    if (partners.length > 0) {
+      const partner = rng.pick(partners);
+      const exportRes =
+        clan.stockpile.wood > 65 ? 'wood'
+          : clan.stockpile.stone > 40 ? 'stone'
+            : clan.stockpile.iron > 18 ? 'iron'
+              : clan.stockpile.food > pop * 12 ? 'food'
+                : null;
+      if (exportRes) {
+        dispatchTradeCaravan(world, clan, partner, exportRes, 10, rng);
+      }
+    }
+  }
+
+  // Expansion: Found second settlement if crowded or resource-starved + ambitious
   // ...and only while its farms feed everyone with food to spare
-  if (crowded && t.ambition >= 55 && settlements.length < 2 && pop >= 18 && clan.stockpile.wood >= 28 &&
+  const needsIronOutpost = clan.stockpile.iron < 6 && t.ambition >= 55;
+  if ((crowded || needsIronOutpost) && t.ambition >= 55 && settlements.length < 2 && pop >= 17 && clan.stockpile.wood >= 28 &&
       hasFoodSurplus(clan, pop)) {
     tryFoundOutpost(world, clan, capital, rng);
   }
@@ -451,6 +478,7 @@ export function executeSelfBuild(
   }
   if (stageOrd >= 1) {
     if (!counts.smithy) desiredQueue.push('smithy');
+    if (!counts.schoolhouse && (clan.culture.values === 'Knowledge' || pop >= 16)) desiredQueue.push('schoolhouse');
     if (!counts.healer_hut) desiredQueue.push('healer_hut');
     if (!counts.market && (t.openness >= 45 || clan.culture.wayOfLife === 'Traders')) desiredQueue.push('market');
     if (!counts.barracks && (t.aggression >= 45 || pop >= 15)) desiredQueue.push('barracks');
@@ -458,6 +486,7 @@ export function executeSelfBuild(
   }
   if (stageOrd >= 2) {
     if (!counts.temple && t.piety >= 45) desiredQueue.push('temple');
+    if (!counts.scriptorium && (clan.culture.values === 'Knowledge' || counts.schoolhouse)) desiredQueue.push('scriptorium');
     if (wantsDefences && (counts.watchtower || 0) < (hasTenseNeighbor ? 2 : 1)) desiredQueue.push('watchtower');
     if (!counts.docks) desiredQueue.push('docks');
     if (!counts.workshop) desiredQueue.push('workshop');
@@ -528,15 +557,27 @@ function tryFoundOutpost(
   let bestTile: { r: number; c: number } | null = null;
   let bestScore = -999;
 
+  const seeksMountain = clan.stockpile.iron < 8 || clan.stockpile.stone < 16;
   for (let r = 2; r < world.gridSize - 2; r++) {
     for (let c = 2; c < world.gridSize - 2; c++) {
       const tile = world.grid[r][c];
       if (tile.ownerClanId || tile.building || !TERRAIN_INFO[tile.terrain].passable) continue;
       const dist = Math.hypot(r - capital.centerR, c - capital.centerC);
       if (dist < MIN_TOWN_SPACING || dist > MAX_TOWN_SPACING || !spacedFromTowns(world, r, c)) continue;
+      let nearMountainBonus = 0;
+      if (seeksMountain) {
+        for (let dr = -4; dr <= 4; dr++) {
+          for (let dc = -4; dc <= 4; dc++) {
+            if (world.grid[r + dr]?.[c + dc]?.terrain === 'mountains') {
+              nearMountainBonus = 10;
+            }
+          }
+        }
+      }
       const score =
         (tile.terrain === clan.homeTerrain ? 8 : 0) +
         (tile.terrain === 'grassland' ? 5 : 0) +
+        nearMountainBonus +
         (tile.resource ? 4 : 0) -
         dist * 0.4;
       if (score > bestScore) {

@@ -1,5 +1,4 @@
 import { foundingStreets, MAX_TOWN_SPACING, MIN_TOWN_SPACING, ringOf } from './cityPlan';
-import { openMountainPasses } from './terrainRules';
 import { placeBuilding, updateSettlementStages, updateTerritory } from './buildings';
 import { evaluateClanAi } from './clanAi';
 import {
@@ -14,13 +13,19 @@ import {
   TERRAIN_INFO,
   WAYS_OF_LIFE,
 } from './constants';
+import { adjustRelationReason, getRelation } from './diplomacy';
+import { syncEcologyEntities } from './ecology';
 import { addEvent, assignJobsAndWorkplaces, createPerson, nextId } from './people';
 import { SeededRNG } from './rng';
+import { pickStorySeedForRng, storySeedById, storyStarterDrafts } from './storySeeds';
+import { openMountainPasses } from './terrainRules';
 import {
   Clan,
   ClanDraft,
   ResourceType,
   Settlement,
+  StorySeedId,
+  StorySeedSpec,
   TerrainType,
   TileData,
   WorldState,
@@ -31,11 +36,67 @@ function pickTerrainVisual(terrain: TerrainType, rng: SeededRNG): string {
   return rng.pick(variants);
 }
 
-export function generateWorldGrid(seed: string): { grid: TileData[][]; rng: SeededRNG } {
+function stampMountainMassif(
+  grid: TileData[][],
+  topR: number,
+  leftC: number,
+  span: 2 | 3,
+  groupId: string,
+  story: StorySeedSpec,
+  rng: SeededRNG
+) {
+  const anchorR = topR + span - 1;
+  const anchorC = leftC + span - 1;
+
+  // Ring of rocky hills around the massif skirt
+  for (let r = Math.max(0, topR - 1); r <= Math.min(GRID_SIZE - 1, topR + span); r++) {
+    for (let c = Math.max(0, leftC - 1); c <= Math.min(GRID_SIZE - 1, leftC + span); c++) {
+      const tile = grid[r][c];
+      if (!tile || tile.terrain === 'coast' || tile.terrain === 'lake' || tile.terrain === 'river') continue;
+      const inside = r >= topR && r < topR + span && c >= leftC && c < leftC + span;
+      if (inside) {
+        tile.terrain = 'mountains';
+        tile.elevation = TERRAIN_INFO.mountains.elevation;
+        tile.visualTileId = pickTerrainVisual('mountains', rng);
+        tile.massifGroupId = groupId;
+        tile.massifSpan = span;
+        tile.massifOrigin = r === anchorR && c === anchorC;
+        const veinRoll = rng.next();
+        if (story.id === 'high_crag_gold' && veinRoll < 0.45) {
+          tile.resource = 'gold';
+          tile.resourceAmount = rng.int(75, 100);
+        } else if (veinRoll < 0.48) {
+          tile.resource = 'iron';
+          tile.resourceAmount = rng.int(70, 98);
+        } else if (veinRoll < 0.85) {
+          tile.resource = 'stone';
+          tile.resourceAmount = rng.int(75, 100);
+        } else {
+          tile.resource = 'gold';
+          tile.resourceAmount = rng.int(65, 95);
+        }
+      } else if (tile.terrain !== 'mountains') {
+        tile.terrain = 'hills';
+        tile.elevation = TERRAIN_INFO.hills.elevation;
+        tile.visualTileId = pickTerrainVisual('hills', rng);
+        if (rng.chance(0.5)) {
+          tile.resource = story.id === 'iron_valley' ? 'stone' : rng.chance(0.6) ? 'stone' : 'clay';
+          tile.resourceAmount = rng.int(50, 85);
+        }
+      }
+    }
+  }
+}
+
+export function generateWorldGrid(
+  seed: string,
+  story?: StorySeedSpec
+): { grid: TileData[][]; rng: SeededRNG; story: StorySeedSpec } {
   const rng = new SeededRNG(seed);
+  const chosenStory = story ?? pickStorySeedForRng(rng);
   const grid: TileData[][] = [];
 
-  // Smooth value noise grid for organic terrain
+  // Smooth value noise grid for organic terrain (zero scattered 1-tile mountains)
   const noise: number[][] = [];
   for (let r = 0; r < GRID_SIZE; r++) {
     noise[r] = [];
@@ -53,17 +114,17 @@ export function generateWorldGrid(seed: string): { grid: TileData[][]; rng: Seed
     for (let c = 0; c < GRID_SIZE; c++) {
       let terrain: TerrainType = 'grassland';
       const coastDist = GRID_SIZE - 1 - Math.max(r * 0.7 + c * 0.35, c * 0.75 + r * 0.25);
-      const nwDist = r + c;
 
       if (c >= GRID_SIZE - 3 || (r >= GRID_SIZE - 2 && c >= 6)) {
         terrain = 'coast';
-      } else if (nwDist <= 5 || (r <= 4 && c <= 7 && noise[r][c] > 0.1)) {
-        terrain = 'mountains';
-      } else if (nwDist <= 9 || noise[r][c] > 0.36) {
+      } else if (noise[r][c] > 0.34) {
         terrain = 'hills';
       } else if (noise[r][c] < -0.25 && r >= 8 && c >= 8) {
         terrain = 'marsh';
-      } else if (noise[r][c] > 0.05 || (r >= 5 && r <= 14 && c >= 3 && c <= 9 && rng.chance(0.45))) {
+      } else if (
+        noise[r][c] > 0.12 ||
+        (r >= 5 && r <= 15 && c >= 3 && c <= 11 && rng.chance(chosenStory.forestDensity))
+      ) {
         terrain = 'forest';
       } else if (coastDist < 2.2) {
         terrain = 'coast';
@@ -75,12 +136,15 @@ export function generateWorldGrid(seed: string): { grid: TileData[][]; rng: Seed
       let resource: ResourceType | null = null;
       let resourceAmount = 0;
 
-      if (rng.chance(0.42)) {
-        resource = rng.pick(info.defaultResources);
-        resourceAmount = rng.int(45, 95);
-      } else if (terrain === 'mountains' && rng.chance(0.28)) {
-        resource = 'gold';
-        resourceAmount = rng.int(50, 90);
+      if (rng.chance(0.4)) {
+        const pool =
+          chosenStory.id === 'iron_valley'
+            ? info.defaultResources.filter((res) => res !== 'iron' && res !== 'gold')
+            : info.defaultResources;
+        if (pool.length > 0) {
+          resource = rng.pick(pool);
+          resourceAmount = rng.int(45, 92);
+        }
       }
 
       row.push({
@@ -100,13 +164,25 @@ export function generateWorldGrid(seed: string): { grid: TileData[][]; rng: Seed
     grid.push(row);
   }
 
+  // Stamp 1-2 grand towering multi-tile mountain massifs (2x2 or 3x3)
+  const primarySpan = chosenStory.massifSpan;
+  const primaryTopR = rng.int(1, 3);
+  const primaryLeftC = rng.int(1, 4);
+  stampMountainMassif(grid, primaryTopR, primaryLeftC, primarySpan, 'massif_1', chosenStory, rng);
+
+  if (chosenStory.massifCount === 2) {
+    const secTopR = rng.int(11, 13);
+    const secLeftC = rng.int(3, 6);
+    stampMountainMassif(grid, secTopR, secLeftC, 2, 'massif_2', chosenStory, rng);
+  }
+
   // Carve a highland lake
   const lakeR = rng.int(4, 7);
   const lakeC = rng.int(10, 14);
   for (let dr = 0; dr <= 1; dr++) {
     for (let dc = 0; dc <= 1; dc++) {
       const t = grid[lakeR + dr]?.[lakeC + dc];
-      if (t) {
+      if (t && t.terrain !== 'mountains') {
         t.terrain = 'lake';
         t.elevation = 0;
         t.visualTileId = 'm36_highland_var2_larch_pool';
@@ -116,24 +192,34 @@ export function generateWorldGrid(seed: string): { grid: TileData[][]; rng: Seed
     }
   }
 
-  // Carve a winding river from mountains/lake down toward the coast with 2-3 strategic stone fords
+  // Carve a winding river from lake down toward the coast with strategic stone fords
   let rr = lakeR + 1;
   let rc = lakeC;
   const riverCells: TileData[] = [];
   while (rr < GRID_SIZE - 1 && rc < GRID_SIZE - 1) {
     const t = grid[rr]?.[rc];
-    if (t && t.terrain !== 'lake') {
+    if (t && t.terrain !== 'lake' && t.terrain !== 'mountains') {
       t.terrain = 'river';
       t.elevation = 0;
       t.visualTileId = 'd11_canal_straight';
-      t.resource = rng.chance(0.6) ? 'food' : 'clay';
-      t.resourceAmount = 70;
+      t.resource = rng.chance(0.55) ? 'food' : 'clay';
+      t.resourceAmount = 75;
       riverCells.push(t);
+    }
+    if (chosenStory.riverWidthBonus && rr + 1 < GRID_SIZE - 2 && rng.chance(0.35)) {
+      const side = grid[rr + 1]?.[rc];
+      if (side && side.terrain !== 'lake' && side.terrain !== 'mountains' && side.terrain !== 'coast') {
+        side.terrain = 'river';
+        side.elevation = 0;
+        side.visualTileId = 'd11_canal_straight';
+        side.resource = 'clay';
+        side.resourceAmount = 72;
+        riverCells.push(side);
+      }
     }
     if (rng.chance(0.55)) rr++;
     else rc++;
   }
-  // Place 2 guaranteed stone fords/crossings so the river creates tactical chokepoints without permanently marooning clans
   if (riverCells.length >= 3) {
     const f1 = riverCells[Math.floor(riverCells.length * 0.33)];
     const f2 = riverCells[Math.floor(riverCells.length * 0.72)];
@@ -141,19 +227,18 @@ export function generateWorldGrid(seed: string): { grid: TileData[][]; rng: Seed
     if (f2) f2.visualTileId = 'c07_river_ford_stone';
   }
 
-  // Guarantee a couple of visible gold and iron veins
-  for (let k = 0; k < 4; k++) {
-    const mr = rng.int(1, 6);
-    const mc = rng.int(1, 8);
-    const t = grid[mr]?.[mc];
-    if (t && (t.terrain === 'mountains' || t.terrain === 'hills')) {
-      t.resource = k < 2 ? 'gold' : 'iron';
-      t.resourceAmount = 90;
+  // Guarantee accessible mountain edge faces with iron/gold veins
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      const t = grid[r][c];
+      if (t.terrain === 'mountains' && !t.resource) {
+        t.resource = (r + c) % 2 === 0 ? 'stone' : 'iron';
+        t.resourceAmount = 85;
+      }
     }
   }
 
-  // Open a couple of mountain passes. Picked from the seed without drawing on rng, so the rest of the
-  // world (and every seeded test) is unchanged.
+  // Open mountain passes where eligible
   let draw = 0;
   openMountainPasses(grid, (n) => {
     let h = 2166136261;
@@ -161,7 +246,7 @@ export function generateWorldGrid(seed: string): { grid: TileData[][]; rng: Seed
     return (h >>> 0) % n;
   });
 
-  return { grid, rng };
+  return { grid, rng, story: chosenStory };
 }
 
 export function randomClanDraft(seedOrRng?: string | SeededRNG): ClanDraft {
@@ -171,7 +256,7 @@ export function randomClanDraft(seedOrRng?: string | SeededRNG): ClanDraft {
       : new SeededRNG(seedOrRng || String(Date.now()));
   const name = `${rng.pick(CLAN_NAME_PREFIXES)}${rng.pick(CLAN_NAME_SUFFIXES)}`;
   const wayOfLife = rng.pick(WAYS_OF_LIFE);
-  const terrains: TerrainType[] = ['grassland', 'forest', 'hills', 'mountains', 'coast', 'marsh'];
+  const terrains: TerrainType[] = ['grassland', 'forest', 'hills', 'coast', 'marsh'];
 
   return {
     name,
@@ -221,7 +306,7 @@ export function findBestHomeTile(
         const nt = world.grid[r + dr]?.[c + dc];
         if (nt && TERRAIN_INFO[nt.terrain].passable) passableNeighbors++;
       }
-      if (passableNeighbors < 3) continue;
+      if (passableNeighbors < 4) continue;
 
       let minDist = 99;
       for (const s of existing) {
@@ -232,8 +317,9 @@ export function findBestHomeTile(
 
       let score = tile.terrain === preferred ? 20 : 0;
       if (tile.terrain === 'grassland') score += 8;
-      if (tile.resource) score += 5;
-      if (existing.length > 0 && minDist <= MAX_TOWN_SPACING) score += 6;
+      if (tile.resource) score += 4;
+      // Slight pull toward outer quadrants when existing towns exist so 3 clans fit comfortably at >=12 spacing
+      if (existing.length > 0 && minDist >= MIN_TOWN_SPACING && minDist <= MAX_TOWN_SPACING) score += 8;
       if (score > bestScore) {
         bestScore = score;
         best = { r, c };
@@ -241,6 +327,29 @@ export function findBestHomeTile(
     }
   }
   return best;
+}
+
+/** Ensures every newly founded town starts with a fair nearby woodland grove if none exists within 4 tiles. */
+function ensureStarterGroveNear(world: WorldState, r: number, c: number, rng: SeededRNG) {
+  let forestCount = 0;
+  for (let dr = -4; dr <= 4; dr++) {
+    for (let dc = -4; dc <= 4; dc++) {
+      if (world.grid[r + dr]?.[c + dc]?.terrain === 'forest') forestCount++;
+    }
+  }
+  if (forestCount >= 2) return;
+  for (const [dr, dc] of [[2, -3], [-3, 2], [3, 2], [-2, -3]]) {
+    const t = world.grid[r + dr]?.[c + dc];
+    if (t && t.terrain === 'grassland' && !t.building) {
+      t.terrain = 'forest';
+      t.elevation = TERRAIN_INFO.forest.elevation;
+      t.visualTileId = pickTerrainVisual('forest', rng);
+      t.resource = 'wood';
+      t.resourceAmount = 75;
+      forestCount++;
+      if (forestCount >= 2) break;
+    }
+  }
 }
 
 export function foundClanAt(
@@ -259,6 +368,10 @@ export function foundClanAt(
   const settlementName =
     SETTLEMENT_NAMES.find((n) => !usedNames.has(n)) || `${draft.name} Haven`;
 
+  const story = storySeedById(world.storySeed);
+  const lowStoneStart = story.id === 'frontier_pioneers' || story.id === 'iron_valley';
+  const richWinterStores = story.id === 'long_winter';
+
   const clan: Clan = {
     id: clanId,
     name: draft.name.trim() || 'Unnamed Clan',
@@ -270,11 +383,11 @@ export function foundClanAt(
     selfBuild: true,
     leaderId: null,
     stockpile: {
-      food: draft.startingSize * 12 + 45,
-      wood: 70,
-      stone: 35,
-      iron: 12,
-      clay: 18,
+      food: draft.startingSize * (richWinterStores ? 16 : 12) + 45,
+      wood: richWinterStores ? 90 : 68,
+      stone: lowStoneStart ? 10 : 28,
+      iron: story.id === 'iron_valley' ? 2 : 10,
+      clay: story.id === 'floodplain_saga' ? 28 : 16,
       herbs: 10,
       gold: 30,
     },
@@ -313,20 +426,36 @@ export function foundClanAt(
   world.clans[clanId] = clan;
   world.settlements[setId] = settlement;
 
-  // Lay the town out: clan seat on the centre, a paved plaza round it and the two main avenues
+  ensureStarterGroveNear(world, r, c, rng);
+
+  // Biome-adapted starting roads: dirt paths if stone is scarce, cobble if rich in stone
+  const hasNearbyMountain = world.grid.flat().some(
+    (t) => t.terrain === 'mountains' && Math.hypot(t.r - r, t.c - c) <= 7
+  );
+  const startRoadTier: 'dirt' | 'cobble' =
+    lowStoneStart || (!hasNearbyMountain && clan.stockpile.stone < 24) ? 'dirt' : 'cobble';
+
   placeBuilding(world, r, c, 'longhouse', clanId, { instant: true, free: true });
   const streets = foundingStreets(world, settlement);
-  for (const t of streets) placeBuilding(world, t.r, t.c, 'road', clanId, { instant: true, free: true });
+  for (const t of streets) {
+    placeBuilding(world, t.r, t.c, 'road', clanId, { instant: true, free: true, roadTier: startRoadTier });
+  }
 
-  // First cottage on the inner ring fronting an avenue; first food or timber site out in the fields
   const byDistance = (a: { r: number; c: number }, b: { r: number; c: number }) =>
     Math.hypot(a.r - r, a.c - c) - Math.hypot(b.r - r, b.c - c);
   const land = world.grid.flat().filter((t) => !t.building && ringOf(settlement, t.r, t.c) <= 7).sort(byDistance);
   land.find((t) => ringOf(settlement, t.r, t.c) >= 2 && !!placeBuilding(world, t.r, t.c, 'house', clanId, { instant: true, free: true }));
-  // Food first: a farm if there is fertile ground in reach, else docks, else a lumber camp
+
   for (const type of ['farm', 'docks', 'lumber_camp'] as const) {
-    if (land.some((t) => ringOf(settlement, t.r, t.c) >= 5 &&
-      !!placeBuilding(world, t.r, t.c, type, clanId, { instant: true, free: true }))) break;
+    if (
+      land.some(
+        (t) =>
+          ringOf(settlement, t.r, t.c) >= 5 &&
+          !!placeBuilding(world, t.r, t.c, type, clanId, { instant: true, free: true })
+      )
+    ) {
+      break;
+    }
   }
 
   // Create starting people with realistic ages & pairs
@@ -356,7 +485,6 @@ export function foundClanAt(
     founders.push(p);
   }
 
-  // Pair up a couple of founding families
   const adultF = founders.filter((p) => p.age >= 18 && p.age <= 45 && p.gender === 'F');
   const adultM = founders.filter((p) => p.age >= 18 && p.age <= 45 && p.gender === 'M');
   const children = founders.filter((p) => p.age < 16);
@@ -384,6 +512,7 @@ export function foundClanAt(
   updateSettlementStages(world);
   updateTerritory(world);
   evaluateClanAi(world, clan, rng);
+  syncEcologyEntities(world, rng);
 
   addEvent(world, {
     category: 'clan',
@@ -411,15 +540,20 @@ export function foundClanAt(
   return clan;
 }
 
-export function createInitialWorld(seed = 'eldervale-77'): WorldState {
-  const { grid, rng } = generateWorldGrid(seed);
+export function createInitialWorld(
+  seed = 'eldervale-77',
+  storySeedId?: StorySeedId
+): WorldState {
+  const storyOverride = storySeedId ? storySeedById(storySeedId) : undefined;
+  const { grid, rng, story } = generateWorldGrid(seed, storyOverride);
 
   const world: WorldState = {
     seed,
+    storySeed: story.id,
     rngState: rng.state,
     gridSize: GRID_SIZE,
     year: 1,
-    season: 'Spring',
+    season: story.startingSeason ?? 'Spring',
     day: 1,
     totalDays: 1,
     divineFavour: 100,
@@ -429,6 +563,8 @@ export function createInitialWorld(seed = 'eldervale-77'): WorldState {
     people: {},
     relations: {},
     armies: [],
+    creatures: [],
+    caravans: [],
     battleReports: [],
     events: [],
     chronicle: [],
@@ -437,80 +573,45 @@ export function createInitialWorld(seed = 'eldervale-77'): WorldState {
     nextIdCounter: 1,
   };
 
-  // Seed 3 distinct starter clans so the realm is alive from Day 1
-  const starterDrafts: ClanDraft[] = [
-    {
-      name: 'Sunmeadow',
-      color: '#059669',
-      emblem: 'wheat',
-      startingSize: 15,
-      homeTerrain: 'grassland',
-      temperament: {
-        aggression: 24,
-        ambition: 58,
-        loyalty: 76,
-        openness: 82,
-        piety: 55,
-        industry: 74,
-        cunning: 25,
-      },
-      culture: {
-        wayOfLife: 'Farmers',
-        government: 'Elected head',
-        values: 'Family',
-      },
-    },
-    {
-      name: 'Ironpeak',
-      color: '#dc2626',
-      emblem: 'hammer',
-      startingSize: 14,
-      homeTerrain: 'hills',
-      temperament: {
-        aggression: 72,
-        ambition: 78,
-        loyalty: 68,
-        openness: 32,
-        piety: 42,
-        industry: 84,
-        cunning: 52,
-      },
-      culture: {
-        wayOfLife: 'Miners',
-        government: 'Warlord',
-        values: 'Honour',
-      },
-    },
-    {
-      name: 'Saltwind',
-      color: '#2563eb',
-      emblem: 'anchor',
-      startingSize: 13,
-      homeTerrain: 'coast',
-      temperament: {
-        aggression: 46,
-        ambition: 66,
-        loyalty: 58,
-        openness: 76,
-        piety: 38,
-        industry: 68,
-        cunning: 68,
-      },
-      culture: {
-        wayOfLife: 'Seafarers',
-        government: 'Hereditary chief',
-        values: 'Wealth',
-      },
-    },
-  ];
-
+  const starterDrafts = storyStarterDrafts(story.id);
+  const createdClans: Clan[] = [];
   for (const draft of starterDrafts) {
     const spot = findBestHomeTile(world, draft.homeTerrain);
     if (spot) {
-      foundClanAt(world, draft, spot.r, spot.c, rng);
+      const created = foundClanAt(world, draft, spot.r, spot.c, rng);
+      if (created) createdClans.push(created);
     }
   }
 
+  // Apply story-seed diplomatic openings
+  if (createdClans.length >= 2) {
+    if (story.id === 'broken_oath') {
+      const rel = getRelation(world, createdClans[0].id, createdClans[1].id);
+      rel.state = 'rival';
+      adjustRelationReason(rel, 'Old betrayal over the border oath', -55, true);
+    } else if (story.id === 'red_ford_crowns') {
+      const rel = getRelation(world, createdClans[0].id, createdClans[1].id);
+      rel.state = 'tense';
+      adjustRelationReason(rel, 'Rival claims on the Red Ford crossing', -30, true);
+    } else if (story.id === 'scholars_awakening') {
+      const rel = getRelation(world, createdClans[0].id, createdClans[1].id);
+      rel.state = 'friendly';
+      adjustRelationReason(rel, 'Shared exchange of scrolls and craft', 35, true);
+    }
+  }
+
+  world.chronicle.unshift({
+    id: nextId(world, 'chr'),
+    year: world.year,
+    season: world.season,
+    title: `Chronicle Seed: ${story.title}`,
+    text: story.summary,
+    facts: [`Story Seed: ${story.title} (${story.subtitle}).`],
+    clanIds: createdClans.map((c) => c.id),
+    type: 'founding',
+  });
+
+  syncEcologyEntities(world, rng);
   world.rngState = rng.state;
   return world;
 }

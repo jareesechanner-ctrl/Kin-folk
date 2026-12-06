@@ -39,7 +39,8 @@ export function onAvenue(s: Pick<Settlement, 'centerR' | 'centerC'>, r: number, 
 
 const CORE_TYPES: BuildingType[] = ['longhouse', 'road', 'temple', 'monument'];
 const INNER_TYPES: BuildingType[] = [
-  'house', 'workshop', 'market', 'smithy', 'tavern', 'healer_hut', 'granary', 'barracks', 'road', 'temple',
+  'house', 'workshop', 'market', 'smithy', 'tavern', 'healer_hut', 'granary', 'barracks',
+  'schoolhouse', 'scriptorium', 'road', 'temple',
 ];
 const WALL_TYPES: BuildingType[] = ['wall', 'gatehouse', 'watchtower', 'road', 'bridge'];
 const OUTER_TYPES: BuildingType[] = [
@@ -138,18 +139,26 @@ export function foundingStreets(
   world: WorldState, s: Pick<Settlement, 'centerR' | 'centerC' | 'clanId'>, reach = 6,
 ): TileData[] {
   const out: TileData[] = [];
+  const added = new Set<string>();
+  const push = (t: TileData) => {
+    const k = `${t.r},${t.c}`;
+    if (!added.has(k)) {
+      added.add(k);
+      out.push(t);
+    }
+  };
   const usable = (t: TileData | undefined) => !!t && !t.building && (!t.ownerClanId || t.ownerClanId === s.clanId) &&
     TERRAIN_INFO[t.terrain].buildable && TERRAIN_INFO[t.terrain].passable && !WATER.has(t.terrain);
   // Plaza: the four sides first, then the corners, so each paving stone joins the last
   for (const [dr, dc] of [...N4, [-1, -1], [-1, 1], [1, -1], [1, 1]]) {
     const t = world.grid[s.centerR + dr]?.[s.centerC + dc];
-    if (usable(t)) out.push(t!);
+    if (usable(t)) push(t!);
   }
   for (const [dr, dc] of N4) {
     for (let k = 2; k <= reach; k++) {
       const t = world.grid[s.centerR + dr * k]?.[s.centerC + dc * k];
       if (!usable(t)) break;
-      out.push(t!);
+      push(t!);
     }
   }
   return out;

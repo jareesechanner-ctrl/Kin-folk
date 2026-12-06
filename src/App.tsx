@@ -229,8 +229,7 @@ export default function App() {
         }
         let placed = false;
         mutateWorld(w => {
-          placed = !!placeBuilding(w, r, c, type, tool.clanId) ||
-            (!defence && !!placeBuilding(w, r, c, type, tool.clanId, { free: true }));
+          placed = !!placeBuilding(w, r, c, type, tool.clanId);
         });
         if (!placed) showNotice('The clan lacks the materials for construction.');
         return;

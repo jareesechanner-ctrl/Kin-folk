@@ -2,7 +2,7 @@ import { eraProblem, maxWallTier, updateClanEras } from './eras';
 import { zoningProblem } from './cityPlan';
 import { extractionSiteProblem } from './terrainRules';
 import { blocksTileEditing, findGridPath, NEIGHBOURS, tileMoveCost } from './pathfinding';
-import { BUILDINGS, STAGE_ORDER, TERRAIN_INFO, WALL_TIERS } from './constants';
+import { BUILDINGS, ROAD_COSTS, STAGE_ORDER, TERRAIN_INFO, WALL_TIERS } from './constants';
 import { addEvent, getSettlementPeople, nextId } from './people';
 import { clearForBuilding } from './forest';
 import {
@@ -14,7 +14,16 @@ import {
   WorldState,
 } from './types';
 
+export function resolveRoadTierForClan(clan: Clan): 'cobble' | 'dirt' | null {
+  if ((clan.stockpile.stone || 0) >= (ROAD_COSTS.cobble.stone || 4)) return 'cobble';
+  if ((clan.stockpile.wood || 0) >= (ROAD_COSTS.dirt.wood || 1)) return 'dirt';
+  return null;
+}
+
 export function canAffordBuilding(clan: Clan, type: BuildingType): boolean {
+  if (type === 'road') {
+    return resolveRoadTierForClan(clan) !== null;
+  }
   const spec = BUILDINGS[type];
   for (const [res, amt] of Object.entries(spec.cost)) {
     const key = res as keyof typeof clan.stockpile;
@@ -25,12 +34,22 @@ export function canAffordBuilding(clan: Clan, type: BuildingType): boolean {
   return true;
 }
 
-export function spendBuildingCost(clan: Clan, type: BuildingType) {
+export function spendBuildingCost(clan: Clan, type: BuildingType): 'dirt' | 'cobble' | undefined {
+  if (type === 'road') {
+    const tier = resolveRoadTierForClan(clan) ?? 'dirt';
+    const cost = ROAD_COSTS[tier];
+    for (const [res, amt] of Object.entries(cost)) {
+      const key = res as keyof typeof clan.stockpile;
+      clan.stockpile[key] = Math.max(0, (clan.stockpile[key] || 0) - (amt || 0));
+    }
+    return tier;
+  }
   const spec = BUILDINGS[type];
   for (const [res, amt] of Object.entries(spec.cost)) {
     const key = res as keyof typeof clan.stockpile;
     clan.stockpile[key] = Math.max(0, (clan.stockpile[key] || 0) - (amt || 0));
   }
+  return undefined;
 }
 
 export function canPlaceBuilding(
@@ -110,15 +129,18 @@ export function placeBuilding(
   c: number,
   type: BuildingType,
   clanId: string,
-  opts?: { instant?: boolean; free?: boolean }
+  opts?: { instant?: boolean; free?: boolean; roadTier?: 'dirt' | 'cobble' }
 ): BuildingInstance | null {
   const tile = world.grid[r]?.[c];
   const clan = world.clans[clanId];
   if (!tile || !clan || !canPlaceBuilding(world, r, c, type, clanId, !!opts?.free).ok) return null;
 
+  let roadTier: 'dirt' | 'cobble' | undefined = opts?.roadTier;
   if (!opts?.free) {
     if (!canAffordBuilding(clan, type)) return null;
-    spendBuildingCost(clan, type);
+    roadTier = spendBuildingCost(clan, type) ?? roadTier;
+  } else if (type === 'road' && !roadTier) {
+    roadTier = (clan.stockpile.stone || 0) >= 12 ? 'cobble' : 'dirt';
   }
 
   const clanSettlements = Object.values(world.settlements).filter((s) => s.clanId === clanId);
@@ -150,6 +172,7 @@ export function placeBuilding(
     hp: maxHp,
     maxHp,
     wallTier: defensive ? 1 : undefined,
+    roadTier: type === 'road' ? (roadTier ?? 'dirt') : undefined,
     breached: false,
     builtYear: world.year,
     builtSeason: world.season,
@@ -157,6 +180,9 @@ export function placeBuilding(
 
   tile.building = building;
   tile.clearingTask = null;
+  if (type === 'quarry' || type === 'mine') {
+    tile.carvedVariant = type;
+  }
   // Cottages and huts clear stumps or trees into timber; other buildings just stop regrowth
   const timber = clearForBuilding(tile, type);
   if (timber) clan.stockpile.wood += timber;
@@ -164,6 +190,22 @@ export function placeBuilding(
   tile.settlementId = nearest.id;
   updateTerritory(world);
   return building;
+}
+
+export function upgradeDirtRoadsToCobble(world: WorldState, clan: Clan, maxUpgrades = 2): number {
+  let upgraded = 0;
+  for (let r = 0; r < world.gridSize && upgraded < maxUpgrades; r++) {
+    for (let c = 0; c < world.gridSize && upgraded < maxUpgrades; c++) {
+      const b = world.grid[r][c].building;
+      if (b && b.clanId === clan.id && b.type === 'road' && b.roadTier === 'dirt' && b.stage === 'complete') {
+        if ((clan.stockpile.stone || 0) < (ROAD_COSTS.cobble.stone || 4)) return upgraded;
+        clan.stockpile.stone -= ROAD_COSTS.cobble.stone || 4;
+        b.roadTier = 'cobble';
+        upgraded++;
+      }
+    }
+  }
+  return upgraded;
 }
 
 export function canUpgradeWall(

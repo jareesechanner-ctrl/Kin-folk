@@ -42,20 +42,26 @@ export function isRockyHills(tile: Pick<TileData, 'terrain' | 'resource'>): bool
 /** Tiles this close to a settlement's centre are its town centre. */
 export const TOWN_CENTRE_RADIUS = 1.5;
 
-/** Why a quarry or mine cannot go here, or null when it can. */
+/** Why a quarry or mine cannot go here, or null when it can. Quarries & mines are carved into mountain massifs only. */
 export function extractionSiteProblem(world: WorldState, r: number, c: number): string | null {
   const tile = world.grid[r]?.[c];
   if (!tile) return 'Out of bounds';
-  if (tile.terrain !== 'mountains' && !isRockyHills(tile)) return 'Quarries and mines need mountains or rocky hills';
-  if (tile.terrain === 'mountains' && !tile.mountainPass) {
-    // Workers must be able to stand beside the rock face: the edge of a range, not deep inside it
+  if (tile.terrain !== 'mountains') return 'Quarries and mines can only be carved into mountains';
+  if (!tile.mountainPass) {
+    // Workers must be able to stand beside the mountain face: edge of the massif, not buried inside
     const face = [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dr, dc]) => {
       const t = world.grid[r + dr]?.[c + dc];
       return OPEN(t) || isMountainPass(t);
     });
-    if (!face) return 'Mines need a rock face that workers can reach';
+    if (!face) return 'Mines need an accessible mountain face beside open land';
   }
   const inTown = Object.values(world.settlements)
     .some((s) => Math.hypot(s.centerR - r, s.centerC - c) <= TOWN_CENTRE_RADIUS);
-  return inTown ? 'Quarries and mines cannot go in a town centre' : null;
+  return inTown ? 'Quarries and mines cannot go inside a town centre' : null;
+}
+
+export function carveMountainVariant(tile: TileData, type: 'quarry' | 'mine') {
+  if (tile.terrain === 'mountains') {
+    tile.carvedVariant = type;
+  }
 }

@@ -13,6 +13,8 @@ import {
 } from './constants';
 import { findGridPath, isDeepWater, NEIGHBOURS, stepAlongGridPath, tileMoveCost } from './pathfinding';
 import { SeededRNG } from './rng';
+import { applySocialOutcome, deterministicSocialOutcome, pickNotableMeetingPair } from './socialLlm';
+import { collectSmartBroadcasts, ensureUtilityFields, stepUtilityAiPerson } from './utilityAi';
 import {
   Clan,
   Person,
@@ -141,6 +143,27 @@ export function createPerson(
     health: rng.int(80, 100),
     happiness: rng.int(62, 84),
     hunger: rng.int(0, 15),
+    needs: {
+      energy: rng.int(75, 95),
+      warmth: rng.int(75, 95),
+      morale: rng.int(65, 85),
+    },
+    moodlets: [],
+    memories: [
+      {
+        id: nextId(world, 'mem'),
+        day: world.totalDays,
+        year: world.year,
+        season: world.season,
+        importance: 5,
+        tags: ['origin', opts.settlement.name.toLowerCase()],
+        summary: `Began life in ${opts.settlement.name}.`,
+      },
+    ],
+    directionalRelations: {},
+    actionQueue: [],
+    actionCooldowns: {},
+    currentAction: `Settled in ${opts.settlement.name}`,
     moodReason: 'Settled in the hearthlands',
     traits,
     relationships: [],
@@ -199,6 +222,7 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
   const temples = clanBuildings.filter((b) => b.stage === 'complete' && b.type === 'temple');
   const barracks = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'barracks' || b.type === 'watchtower'));
   const workshops = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'workshop' || b.type === 'tavern'));
+  const schools = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'schoolhouse' || b.type === 'scriptorium'));
 
   const way = clan.culture.wayOfLife;
   const inArmy = new Set<string>();
@@ -333,6 +357,13 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
       const ws = rng.pick(workshops);
       roleOptions.push({ item: { job: 'crafter', tile: { r: ws.r, c: ws.c } }, weight: 12 });
     }
+    if (schools.length > 0) {
+      const sc = rng.pick(schools);
+      roleOptions.push({
+        item: { job: 'scholar', tile: { r: sc.r, c: sc.c } },
+        weight: clan.culture.values === 'Knowledge' ? 24 : 14,
+      });
+    }
 
     if (roleOptions.length > 0) {
       const chosen = rng.weightedPick(roleOptions);
@@ -366,9 +397,15 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
     }
   }
 
+  const broadcastsByClan: Record<string, ReturnType<typeof collectSmartBroadcasts>> = {};
+  for (const c of Object.values(world.clans)) {
+    if (c.alive) broadcastsByClan[c.id] = collectSmartBroadcasts(world, c.id);
+  }
+
   const allLiving = Object.values(world.people).filter((p) => p.alive);
 
   for (const p of allLiving) {
+    ensureUtilityFields(p);
     const clan = world.clans[p.clanId];
     if (!clan || !clan.alive) continue;
     const settlement = world.settlements[p.settlementId];
@@ -491,6 +528,11 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
         }
       } else if (p.job === 'healer') {
         clan.stockpile.herbs += 0.14 * eff;
+      } else if (p.job === 'scholar') {
+        clan.stockpile.gold += 0.28 * eff;
+        if ((clan.weaponTier || 0) < 3) {
+          clan.weaponProgress = (clan.weaponProgress || 0) + 0.55 * eff;
+        }
       } else if (p.job === 'builder' && p.workTile) {
         const b = world.grid[p.workTile.r]?.[p.workTile.c]?.building;
         if (b?.clanId === clan.id && b.stage === 'complete' &&
@@ -647,11 +689,21 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
       targetHappy -= 22;
       if (p.happiness < 50) reason = 'Discontent under the new banner';
     }
+    const moodletBonus = (p.moodlets || []).reduce((acc, m) => acc + m.delta, 0);
+    targetHappy += moodletBonus * 0.6;
     if (p.traits.includes('Kind') || p.traits.includes('Stoic')) targetHappy += 5;
     if (p.traits.includes('Jealous') || p.traits.includes('Hot-headed')) targetHappy -= 5;
 
     p.happiness = Math.max(5, Math.min(100, p.happiness + (targetHappy - p.happiness) * 0.15));
     p.moodReason = reason;
+
+    const utilityResult = stepUtilityAiPerson(
+      world,
+      p,
+      settlement,
+      broadcastsByClan[p.clanId] || [],
+      isMarching
+    );
 
     if (!isMarching) {
       const positionTile = world.grid[Math.round(p.pos.r)]?.[Math.round(p.pos.c)];
@@ -683,7 +735,7 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
           dest = candidates[0] ?? null;
         }
       }
-      dest = p.retreatTo ?? p.tradeTrip ?? dest;
+      dest = p.retreatTo ?? p.tradeTrip ?? utilityResult.overrideDest ?? dest;
       if (dest) {
         p.pos.targetR = dest.r;
         p.pos.targetC = dest.c;
@@ -717,6 +769,14 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
     if (deathCause) {
       killPerson(world, p, deathCause);
     }
+  }
+
+  // Event-driven notable meeting speech & memory update (deterministic offline path; async Gemini enrichment fires in App when enabled)
+  const pair = pickNotableMeetingPair(world);
+  if (pair) {
+    world.lastGlobalLlmDay = world.totalDays;
+    const outcome = deterministicSocialOutcome(world, pair.speaker, pair.listener, pair.contextTag);
+    applySocialOutcome(world, pair.speaker, pair.listener, outcome);
   }
 }
 

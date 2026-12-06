@@ -134,6 +134,7 @@ export function stitchRoleFor(
   if (person.age < 16 || person.job === 'child') return { sheet: 'folk', role: 'child' };
   if (person.job === 'chief') return { sheet: 'nobles', role: female ? 'queen' : 'king' };
   if (person.job === 'priest') return { sheet: 'warband', role: 'wizard' };
+  if (person.job === 'scholar') return ready('modern') ? { sheet: 'modern', role: 'scholar' } : { sheet: 'folk', role: 'elder' };
   if (person.job === 'elder' || person.age >= 60) return { sheet: 'folk', role: 'elder' };
   if (female) return { sheet: 'nobles', role: 'woman' };
   if (person.job === 'healer') return { sheet: 'folk', role: 'elder' };
@@ -233,6 +234,8 @@ const COMPLETE_ART: Partial<Record<BuildingType, [string, string]>> = {
   docks: ['rural', 'fishing_dock'],
   tavern: ['buildings', 'tavern'],
   workshop: ['rural', 'watermill'],
+  schoolhouse: ['castles', 'schoolhouse'],
+  scriptorium: ['castles', 'scriptorium'],
   monument: ['civic', 'obelisk_a'],
 };
 
@@ -471,6 +474,62 @@ export function drawMountainPeak(
   return drawStitchFrame(ctx, 'peaks', name, ox + 64, oy + 96, fitScale('peaks', name), tileHash(r, c, 32) < 0.5);
 }
 
+/**
+ * Towering multi-tile mountain massif drawn once at its bottom-front anchor tile (span = 2 or 3).
+ * Physically towers above 128px houses and 154px keeps.
+ */
+export function drawMountainMassif(
+  ctx: CanvasRenderingContext2D,
+  span: 2 | 3,
+  tile: Pick<TileData, 'r' | 'c' | 'resource' | 'mountainPass'>,
+  ox: number,
+  oy: number,
+  winter: boolean
+): boolean {
+  const cx = ox + 64;
+  const cy = oy + 96 - (span - 1) * 18;
+  const targetW = span === 3 ? 330 : 238;
+
+  if (ready('peaks')) {
+    const mainName = winter ? 'snow_peaks' : tile.resource === 'iron' ? 'iron_ridge' : 'granite_peak';
+    const flankName = winter ? 'snow_peaks' : 'granite_peak';
+    const fMain = frameOf('peaks', mainName);
+    const fFlank = frameOf('peaks', flankName);
+    if (fMain) {
+      const mainScale = targetW / fMain.w;
+      if (fFlank) {
+        const flankScale = mainScale * 0.68;
+        drawStitchFrame(ctx, 'peaks', flankName, cx - targetW * 0.24, cy + 16, flankScale, true);
+        drawStitchFrame(ctx, 'peaks', flankName, cx + targetW * 0.24, cy + 18, flankScale, false);
+      }
+      drawStitchFrame(ctx, 'peaks', mainName, cx, cy, mainScale, tileHash(tile.r, tile.c, 32) < 0.5);
+      return true;
+    }
+  }
+
+  // Crisp fallback towering stone peak polygon when sheets are still loading
+  const h = span === 3 ? 210 : 155;
+  const half = targetW * 0.44;
+  ctx.save();
+  ctx.fillStyle = winter ? '#cbd5e1' : '#57534e';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - h);
+  ctx.lineTo(cx + half, cy + 28);
+  ctx.lineTo(cx, cy + 56);
+  ctx.lineTo(cx - half, cy + 28);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = winter ? '#f8fafc' : '#78716c';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - h);
+  ctx.lineTo(cx - half * 0.45, cy - h * 0.35);
+  ctx.lineTo(cx + half * 0.32, cy - h * 0.42);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  return true;
+}
+
 /** A fishing longship moored on a water tile beside a dock, rocking gently. */
 export function drawDockBoat(
   ctx: CanvasRenderingContext2D, r: number, c: number, ox: number, oy: number, time: number,
@@ -486,15 +545,24 @@ export function drawDockBoat(
 const FLIP_X: Record<string, string> = { 'dr-1': 'dc-1', 'dc-1': 'dr-1', 'dr+1': 'dc+1', 'dc+1': 'dr+1' };
 const FLIP_Y: Record<string, string> = { 'dr-1': 'dc+1', 'dc+1': 'dr-1', 'dc-1': 'dr+1', 'dr+1': 'dc-1' };
 
-/** Road edges a tile needs, e.g. ['dr-1', 'dc+1'], drawn with the cobble pieces from the roads sheet. */
-export function drawRoadDecal(ctx: CanvasRenderingContext2D, needed: string[], ox: number, oy: number): boolean {
+/** Road edges a tile needs, e.g. ['dr-1', 'dc+1'], drawn with dirt or cobble pieces from the roads sheet. */
+export function drawRoadDecal(
+  ctx: CanvasRenderingContext2D,
+  needed: string[],
+  ox: number,
+  oy: number,
+  roadTier: 'dirt' | 'cobble' = 'cobble'
+): boolean {
   if (!ready('roads')) return false;
   const want = new Set(needed.length ? needed : ['dc-1', 'dc+1']);
   if (want.size === 1) {
     const [only] = want;
     want.add(only.startsWith('dr') ? (only === 'dr-1' ? 'dr+1' : 'dr-1') : (only === 'dc-1' ? 'dc+1' : 'dc-1'));
   }
-  const pieces = want.size >= 3 ? ['cobble_t'] : ['cobble_straight', 'cobble_corner'];
+  const pieces =
+    roadTier === 'dirt'
+      ? want.size >= 3 ? ['dirt_cross'] : ['dirt_straight', 'dirt_corner']
+      : want.size >= 3 ? ['cobble_t'] : ['cobble_straight', 'cobble_corner'];
   for (const name of pieces) {
     const f = frameOf('roads', name);
     if (!f?.links) continue;

@@ -66,7 +66,10 @@ function baseMoveCost(world: WorldState, r: number, c: number, opts: PathOptions
   if (isBridge(tile)) return 1;
   if (isDeepWater(tile)) return opts.boat ? 2 : Infinity;
   if (tile.terrain === 'river') return 3;
-  if (b?.type === 'road') return 0.5;
+  if (b?.type === 'road') {
+    if (b.roadTier === 'dirt') return world.season === 'Winter' ? 1.2 : 0.75;
+    return world.season === 'Winter' ? 0.65 : 0.5;
+  }
   if (b?.type === 'farm') return 1;
   if (tile.terrain === 'forest') return opts.mounted ? 3 : 2;
   if (tile.terrain === 'hills') return 3;

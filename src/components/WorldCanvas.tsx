@@ -23,12 +23,12 @@ import {
   drawRoadFlankTrees,
   drawStitchProp,
   drawStitchTile,
+  drawMountainMassif,
   isStitchReady,
   loadStitchSprites,
   stitchBuildingArt,
   stitchRuinArt,
   drawMountainRocks,
-  drawMountainPeak,
   drawDockBoat,
   drawAmbient,
   drawMarker,
@@ -39,7 +39,6 @@ import {
 } from '../engine/stitchSprites';
 import { formationSlots } from '../engine/formations';
 import { canFieldSiegeEngines } from '../sim/eras';
-import { herdFor, roadTours, shipFor, vehiclesOnRoads, wander, wildAnimalFor, type Vehicle } from '../engine/ambient';
 import { BUILDINGS, MIN_TICK_MS, RESOURCE_INFO, TIME_SPEEDS, WALL_TIERS, TERRAIN_INFO } from '../sim/constants';
 import { getRelation } from '../sim/diplomacy';
 import { getClanPeople } from '../sim/people';
@@ -1181,20 +1180,56 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             ctx.arc(px, py - 8, 12, 0, Math.PI * 2);
             ctx.stroke();
           }
+
+          if (person.speechBubble && person.speechBubble.expiresDay > w.totalDays) {
+            const bubbleText = person.speechBubble.text;
+            ctx.save();
+            ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
+            const bw = Math.min(180, ctx.measureText(bubbleText).width + 12);
+            const bx = px - bw / 2;
+            const by = py - 38;
+            ctx.fillStyle = '#faf8f5';
+            ctx.fillRect(bx, by, bw, 16);
+            ctx.strokeStyle =
+              person.speechBubble.tone === 'negative'
+                ? '#b91c1c'
+                : person.speechBubble.tone === 'positive'
+                  ? '#15803d'
+                  : '#57534e';
+            ctx.lineWidth = 1.2;
+            ctx.strokeRect(bx, by, bw, 16);
+            ctx.fillStyle = '#1c1917';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(
+              bubbleText.length > 34 ? `${bubbleText.slice(0, 32)}…` : bubbleText,
+              px,
+              by + 8,
+              bw - 8
+            );
+            ctx.restore();
+          }
         } });
       }
 
-      // Ambient traffic: carts loop each finished road network; keyed by the tile they are on for depth order
-      const carts = new Map<string, Vehicle[]>();
-      for (const v of vehiclesOnRoads(roadTours(w.grid), elapsed)) {
-        const key = `${v.tileR},${v.tileC}`;
-        carts.set(key, [...(carts.get(key) ?? []), v]);
+      // Simulation-backed creatures & caravans keyed by tile for painter depth sorting
+      const creaturesByTile = new Map<string, NonNullable<WorldState['creatures']>>();
+      for (const cr of w.creatures ?? []) {
+        if (cr.hp <= 0) continue;
+        const key = `${Math.round(cr.r)},${Math.round(cr.c)}`;
+        const arr = creaturesByTile.get(key) ?? [];
+        arr.push(cr);
+        creaturesByTile.set(key, arr);
       }
-      // Grid offset (dr, dc) from a tile centre to screen pixels
-      const isoDx = (dr: number, dc: number) => (dc - dr) * HALF_W;
-      const isoDy = (dr: number, dc: number) => (dr + dc) * QUARTER_W;
+      const caravansByTile = new Map<string, NonNullable<WorldState['caravans']>>();
+      for (const cv of w.caravans ?? []) {
+        const key = `${Math.round(cv.r)},${Math.round(cv.c)}`;
+        const arr = caravansByTile.get(key) ?? [];
+        arr.push(cv);
+        caravansByTile.set(key, arr);
+      }
 
-      // 1. Painter-sorted isometric tiles (terrain + buildings + palisades + bridges)
+      // 1. Painter-sorted isometric tiles (terrain + buildings + palisades + bridges + massifs + ecology)
       for (let depth = 0; depth <= ROWS + COLS - 2; depth++) {
         for (let r = 0; r < ROWS; r++) {
           const c = depth - r;
@@ -1227,9 +1262,17 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               });
               if (moored) drawDockBoat(ctx, r, c, ox, oy, elapsed);
             }
-          } else if (!stamped && (terrain === 'forest' || terrain === 'mountains')) {
-            const id = terrain === 'forest' ? (r % 4 === 0 ? 's22_forest_var2_silver_birch' : 's23_forest_var3_pine_cedar')
-              : w.season === 'Winter' && c % 4 === 0 ? 's33_slope_var5_snow_moraine' : 'm37_highland_var3_edelweiss_crag';
+          } else if (terrain === 'mountains') {
+            drawGround(ox, oy, r, c, 'mountains', w.season);
+            const ore = ['stone', 'iron', 'gold'].includes(tile.resource ?? '');
+            // Render monumental 2x2 or 3x3 mountain massif once at its bottom-front anchor tile
+            if (tile.massifOrigin || (!tile.massifGroupId && !tile.building)) {
+              drawMountainMassif(ctx, tile.massifSpan ?? 2, tile, ox, oy, w.season === 'Winter');
+            } else if (ore && !tile.building) {
+              drawMountainRocks(ctx, r, c, ox, oy, true);
+            }
+          } else if (!stamped && terrain === 'forest') {
+            const id = r % 4 === 0 ? 's22_forest_var2_silver_birch' : 's23_forest_var3_pine_cedar';
             const art = imageCacheRef.current[id];
             if (art?.complete && art.naturalWidth) ctx.drawImage(art, ox, oy);
           } else {
@@ -1239,12 +1282,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               const builtOver = !!tile.building && (tile.forestStage ?? 3) <= 2;
               if (!roadInForest && !builtOver) drawForestStage(ctx, tile, ox, oy);
             } else if (stamped) {
-              const ore = ['stone', 'iron', 'gold'].includes(tile.resource ?? '');
-              // Mountains: loose boulders from the sparse highland sheet instead of a solid rock block
-              const peak = terrain === 'mountains' && !tile.building && drawMountainPeak(ctx, tile, ox, oy, w.season === 'Winter');
-              if (!peak && !(terrain === 'mountains' && drawMountainRocks(ctx, r, c, ox, oy, ore))) {
-                drawStitchProp(ctx, prop!, ox, oy, { plainRock: terrain === 'mountains' && !ore });
-              }
+              drawStitchProp(ctx, prop!, ox, oy, { plainRock: false });
             }
           }
 
@@ -1377,8 +1415,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               .map(([, , k]) => k as string);
             if (b.type === 'wall' || b.type === 'gatehouse') {
               drawDefence(b, ox, oy);
-            } else if (b.type === 'road' && b.stage === 'complete' && !b.breached && drawRoadDecal(ctx, roadLinks(), ox, oy)) {
-              // Cobble road decal from the roads sheet, turned to join its neighbours
+            } else if (b.type === 'road' && b.stage === 'complete' && !b.breached && drawRoadDecal(ctx, roadLinks(), ox, oy, b.roadTier || 'cobble')) {
+              // Dirt or cobble road decal from the roads sheet, turned to join its neighbours
             } else if (stitchArt && !isRiverBridge && drawStitchTile(ctx, stitchArt, ox, oy)) {
               // Stitch building or construction-stage art drawn
               if (bClan && b.type === 'longhouse' && b.stage === 'complete') {
@@ -1525,6 +1563,21 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               ctx.fillRect(ox + 40, oy + 40, Math.round((48 * b.progress) / 100), 6);
             }
           }
+          // Farmstead split-rail pasture fence posts so livestock visibly graze inside enclosures
+          if (tile.building?.type === 'farm' && tile.building.stage === 'complete') {
+            ctx.save();
+            ctx.strokeStyle = 'rgba(120, 72, 32, 0.72)';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(ox + 64, oy + 70);
+            ctx.lineTo(ox + 114, oy + 96);
+            ctx.lineTo(ox + 64, oy + 122);
+            ctx.lineTo(ox + 14, oy + 96);
+            ctx.closePath();
+            ctx.stroke();
+            ctx.restore();
+          }
+
           // Roads cut through forest keep one or two edge trees standing beside them
           if (roadInForest) drawRoadFlankTrees(ctx, tile, ox, oy);
 
@@ -1540,26 +1593,37 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           const outpostClan = outpost && w.clans[outpost.clanId];
           if (outpostClan) drawMarker(ctx, 'banner', ox + 26, oy + 104, 0.42, outpostClan.color);
 
-          // Ambient life: wildlife in the woods, herds beside farms, longships on open water, carts on roads
-          {
-            const cx = ox + 64, cy = oy + 96;
-            const beast = wildAnimalFor(tile, w.season) ?? herdFor(tile, w.grid);
-            if (beast) {
-              const slow = beast === 'sheep' || beast === 'cow' || beast === 'bear';
-              const m = wander(r, c, elapsed, slow ? 22 : 14, slow ? 0.2 : 0.28);
-              const dx = isoDx(m.dr, m.dc);
-              drawAmbient(ctx, beast, cx + dx, cy + isoDy(m.dr, m.dc) + 4, elapsed, m.moving,
-                (m.alongC ? m.dir : -m.dir) < 0);
-            } else if (w.season !== 'Winter' && shipFor(tile)) {
-              const m = wander(r, c, elapsed, 30, 0.3);
-              const bob = Math.sin(elapsed * 1.4 + r + c) * 1.2;
-              drawAmbient(ctx, 'longship', cx + isoDx(m.dr, m.dc), cy + isoDy(m.dr, m.dc) + 8 + bob, elapsed * 0.6,
-                true, (m.alongC ? m.dir : -m.dir) < 0);
+          // Simulation-driven creatures (pasture livestock, territorial forest predators, prey, peak dragon) & caravans
+          for (const cr of creaturesByTile.get(`${r},${c}`) ?? []) {
+            const sx = ORIGIN_X + (cr.c - cr.r) * HALF_W + 64;
+            const sy = ORIGIN_Y + (cr.r + cr.c) * QUARTER_W + 96;
+            if (cr.kind === 'dragon') {
+              ctx.save();
+              const flap = Math.sin(elapsed * 5) * 6;
+              ctx.fillStyle = 'rgba(0,0,0,0.28)';
+              ctx.beginPath();
+              ctx.ellipse(sx, sy + 16, 16, 6, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#991b1b';
+              ctx.beginPath();
+              ctx.moveTo(sx - 18, sy - 42 + flap);
+              ctx.lineTo(sx, sy - 50);
+              ctx.lineTo(sx + 18, sy - 42 + flap);
+              ctx.lineTo(sx, sy - 32);
+              ctx.closePath();
+              ctx.fill();
+              ctx.restore();
+            } else {
+              const moving = Math.hypot(cr.targetR - cr.r, cr.targetC - cr.c) > 0.05;
+              drawAmbient(ctx, cr.kind, sx, sy + 4, elapsed, moving, cr.facing < 0);
             }
-            for (const v of carts.get(`${r},${c}`) ?? []) {
-              const vx = ORIGIN_X + (v.fc - v.fr) * HALF_W + 64, vy = ORIGIN_Y + (v.fr + v.fc) * QUARTER_W + 96;
-              drawAmbient(ctx, v.kind, vx, vy + 2, elapsed, true, v.dc - v.dr < 0);
-            }
+          }
+          for (const cv of caravansByTile.get(`${r},${c}`) ?? []) {
+            const sx = ORIGIN_X + (cv.c - cv.r) * HALF_W + 64;
+            const sy = ORIGIN_Y + (cv.r + cv.c) * QUARTER_W + 96;
+            const nextWp = cv.path?.[0];
+            const flip = nextWp ? nextWp.c - cv.c - (nextWp.r - cv.r) < 0 : false;
+            drawAmbient(ctx, cv.kind, sx, sy + (cv.kind === 'longship' ? 8 : 2), elapsed, true, flip);
           }
 
           // Active Land Clearing Task visual stakes & % progress bar

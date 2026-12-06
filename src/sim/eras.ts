@@ -21,8 +21,8 @@ export const ERA_NAMES: Record<Era, string> = {
 };
 
 const BUILDING_ERA: Partial<Record<BuildingType, Era>> = {
-  quarry: 2, mine: 2, smithy: 2, market: 2, workshop: 2, tavern: 2, temple: 2, gatehouse: 2,
-  monument: 3,
+  quarry: 2, mine: 2, smithy: 2, market: 2, workshop: 2, tavern: 2, temple: 2, gatehouse: 2, schoolhouse: 2,
+  scriptorium: 3, monument: 3,
 };
 
 export function eraOf(clan: Pick<Clan, 'era'>): Era {
@@ -57,9 +57,9 @@ export function earnedEra(world: WorldState, clan: Clan): Era {
   const best = Math.max(-1, ...towns.map((s) => STAGE_ORDER[s.stage]));
   const has = (types: BuildingType[]) => world.grid.some((row) => row.some((t) =>
     t.building?.clanId === clan.id && t.building.stage === 'complete' && types.includes(t.building.type)));
-  if (best >= STAGE_ORDER.City && has(['temple', 'monument'])) return 4;
-  if (best >= STAGE_ORDER.Town && has(['smithy'])) return 3;
-  if (best >= STAGE_ORDER.Village) return 2;
+  if (best >= STAGE_ORDER.City && has(['temple', 'monument', 'scriptorium'])) return 4;
+  if (best >= STAGE_ORDER.Town && (has(['smithy']) || (has(['schoolhouse']) && has(['market', 'workshop'])))) return 3;
+  if (best >= STAGE_ORDER.Village || has(['schoolhouse'])) return 2;
   return 1;
 }
 

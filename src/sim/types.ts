@@ -97,6 +97,8 @@ export type BuildingType =
   | 'road'
   | 'tavern'
   | 'workshop'
+  | 'schoolhouse'
+  | 'scriptorium'
   | 'monument';
 
 export type SettlementStage = 'Hamlet' | 'Village' | 'Town' | 'City';
@@ -115,6 +117,7 @@ export interface BuildingInstance {
   hp: number;
   maxHp: number;
   wallTier?: 1 | 2 | 3; // 1 = Timber Palisade, 2 = Stone Wall, 3 = Gatehouse Keep
+  roadTier?: 'dirt' | 'cobble';
   breached?: boolean;
   builtYear: number;
   builtSeason: Season;
@@ -139,6 +142,11 @@ export interface TileData {
   regrowthHalted?: boolean;
   /** A walkable saddle through a mountain range, opened at world generation. */
   mountainPass?: boolean;
+  /** Multi-tile mountain massif metadata so towering peaks span 2x2 or 3x3 tiles coherently. */
+  massifGroupId?: string;
+  massifSpan?: 2 | 3;
+  massifOrigin?: boolean;
+  carvedVariant?: 'quarry' | 'mine';
   clearingTask?: {
     clanId: string;
     progress: number; // 0..100
@@ -162,6 +170,7 @@ export type PersonJob =
   | 'healer'
   | 'priest'
   | 'crafter'
+  | 'scholar'
   | 'chief'
   | 'elder';
 
@@ -188,6 +197,43 @@ export interface PersonRelationship {
   type: 'friend' | 'rival' | 'feud';
 }
 
+export interface NeedsState {
+  energy: number; // 0..100 (100 rested)
+  warmth: number; // 0..100 (100 warm)
+  morale: number; // 0..100 (100 inspired)
+}
+
+export interface Moodlet {
+  id: string;
+  label: string;
+  delta: number;
+  expiresDay: number;
+  source: string;
+}
+
+export interface MemoryEntry {
+  id: string;
+  day: number;
+  year: number;
+  season: Season;
+  importance: number; // 1..10
+  tags: string[];
+  summary: string;
+}
+
+export interface DirectionalRelation {
+  friendship: number; // -100..100
+  romance: number;    // 0..100
+  rivalry: number;    // 0..100
+  lastMetDay?: number;
+}
+
+export interface SpeechBubble {
+  text: string;
+  expiresDay: number;
+  tone?: 'positive' | 'negative' | 'neutral';
+}
+
 export interface Person {
   id: string;
   name: string;
@@ -206,6 +252,15 @@ export interface Person {
   health: number;    // 0..100
   happiness: number; // 0..100
   hunger: number;    // 0..100 (0 full, 100 starving)
+  needs?: NeedsState;
+  moodlets?: Moodlet[];
+  memories?: MemoryEntry[];
+  directionalRelations?: Record<string, DirectionalRelation>;
+  speechBubble?: SpeechBubble;
+  currentAction?: string;
+  actionQueue?: string[];
+  actionCooldowns?: Record<string, number>;
+  lastLlmChatDay?: number;
   moodReason: string;
   traits: [PersonalTrait, PersonalTrait];
   relationships: PersonRelationship[];
@@ -525,8 +580,74 @@ export type SelectionTarget =
   | { kind: 'battle'; reportId: string }
   | null;
 
+export type StorySeedId =
+  | 'iron_valley'
+  | 'red_ford_crowns'
+  | 'long_winter'
+  | 'wolf_timberlands'
+  | 'floodplain_saga'
+  | 'scholars_awakening'
+  | 'high_crag_gold'
+  | 'broken_oath'
+  | 'dragons_shadow'
+  | 'frontier_pioneers';
+
+export interface StorySeedSpec {
+  id: StorySeedId;
+  title: string;
+  subtitle: string;
+  summary: string;
+  startingSeason?: Season;
+  massifCount: 1 | 2;
+  massifSpan: 2 | 3;
+  forestDensity: number;
+  riverWidthBonus?: boolean;
+  predatorDensity: number;
+  dragonLair?: boolean;
+}
+
+export type CreatureKind = 'sheep' | 'cow' | 'wolf' | 'bear' | 'stag' | 'boar' | 'dragon';
+
+export interface CreatureEntity {
+  id: string;
+  kind: CreatureKind;
+  role: 'livestock' | 'predator' | 'prey' | 'apex';
+  r: number;
+  c: number;
+  homeR: number;
+  homeC: number;
+  targetR: number;
+  targetC: number;
+  state: 'grazing' | 'patrolling' | 'stalking' | 'attacking' | 'fleeing' | 'circling';
+  targetPersonId?: string;
+  hp: number;
+  maxHp: number;
+  facing: number;
+  lastAttackDay?: number;
+  farmTileKey?: string;
+}
+
+export interface CaravanEntity {
+  id: string;
+  kind: 'handcart' | 'oxwagon' | 'longship';
+  clanId: string;
+  targetClanId: string;
+  r: number;
+  c: number;
+  originR: number;
+  originC: number;
+  targetR: number;
+  targetC: number;
+  cargoRes: ResourceType;
+  cargoAmount: number;
+  path?: { r: number; c: number }[];
+  returning?: boolean;
+  progress?: number;
+}
+
 export interface WorldState {
   seed: string;
+  storySeed?: StorySeedId;
   rngState: number;
   gridSize: number; // 22
   year: number;
@@ -540,6 +661,8 @@ export interface WorldState {
   people: Record<string, Person>;
   relations: Record<string, DiplomaticRelation>; // key sorted "id1|id2"
   armies: ArmyGroup[];
+  creatures?: CreatureEntity[];
+  caravans?: CaravanEntity[];
   battleReports: BattleReport[];
   events: WorldEvent[];
   chronicle: ChronicleEntry[];
@@ -556,5 +679,7 @@ export interface WorldState {
   } | null;
   realmHistory?: { kind: 'conquest' | 'marriage'; clanId: string; title: string }[];
   lastCompletedBattleId?: string | null;
+  lastGlobalLlmDay?: number;
   nextIdCounter: number;
 }
+

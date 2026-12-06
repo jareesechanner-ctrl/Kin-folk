@@ -44,10 +44,10 @@ export function herdFor(tile: Grid[number][number], grid: Grid): HerdKind | null
   return ambientHash(tile.r, tile.c, 4) < 0.6 ? 'sheep' : 'cow';
 }
 
-/** A longship sailing on about one open-water tile in twenty. */
+/** A longship sailing on about one open-water tile in twenty (lakes and rivers; the coast is beach). */
 export function shipFor(tile: Grid[number][number]): boolean {
   if (tile.building) return false;
-  if (tile.terrain !== 'lake' && tile.terrain !== 'coast' && tile.terrain !== 'river') return false;
+  if (tile.terrain !== 'lake' && tile.terrain !== 'river') return false;
   return ambientHash(tile.r, tile.c, 5) < 0.05;
 }
 

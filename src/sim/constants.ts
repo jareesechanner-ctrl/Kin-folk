@@ -10,11 +10,31 @@ import {
   Season,
   SettlementStage,
   TerrainType,
+  TimeSpeed,
   WayOfLife,
 } from './types';
 
 export const GRID_SIZE = 22;
 export const DAYS_PER_SEASON = 30;
+export const DAYS_PER_YEAR = DAYS_PER_SEASON * 4;
+
+/** Game speeds, from a slow burn to a rush, as real time per in-game year. */
+export const TIME_SPEEDS: Record<Exclude<TimeSpeed, 0>, { label: string; hint: string; msPerDay: number }> = {
+  slow: { label: 'Slow Burn', hint: '1 year every 15 minutes', msPerDay: (15 * 60 * 1000) / DAYS_PER_YEAR },
+  steady: { label: 'Steady', hint: '1 year every 2 minutes', msPerDay: (2 * 60 * 1000) / DAYS_PER_YEAR },
+  brisk: { label: 'Brisk', hint: '1 year every 15 seconds', msPerDay: (15 * 1000) / DAYS_PER_YEAR },
+  rush: { label: 'Rush', hint: '1 year every 1.5 seconds', msPerDay: 1500 / DAYS_PER_YEAR },
+  watch: { label: 'Battle', hint: 'Following a battle', msPerDay: 650 },
+};
+export const PLAYER_SPEEDS = ['slow', 'steady', 'brisk', 'rush'] as const;
+
+/** The browser can't redraw faster than this, so faster speeds step several days per tick. */
+export const MIN_TICK_MS = 60;
+export function tickPlan(speed: Exclude<TimeSpeed, 0>): { intervalMs: number; daysPerTick: number } {
+  const msPerDay = TIME_SPEEDS[speed].msPerDay;
+  const intervalMs = Math.max(msPerDay, MIN_TICK_MS);
+  return { intervalMs, daysPerTick: Math.max(1, Math.round(intervalMs / msPerDay)) };
+}
 export const MAX_CLANS = 6;
 export const MAX_DIVINE_FAVOUR = 100;
 

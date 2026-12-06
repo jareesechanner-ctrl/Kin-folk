@@ -10,6 +10,7 @@ import {
   Sparkles,
   Users,
 } from 'lucide-react';
+import { PLAYER_SPEEDS, TIME_SPEEDS } from '../sim/constants';
 import { TimeSpeed, WorldState } from '../sim/types';
 
 interface TopBarProps {
@@ -69,19 +70,21 @@ export const TopBar: React.FC<TopBarProps> = ({
             <Pause className="w-3.5 h-3.5" />
             <span className="hidden md:inline">Pause</span>
           </button>
-          {([1, 3, 10] as TimeSpeed[]).map((spd) => (
+          {PLAYER_SPEEDS.map((spd) => (
             <button
               key={spd}
               type="button"
               onClick={() => onSetSpeed(spd)}
-              className={`px-2 py-1 text-xs font-mono tabular-nums font-medium rounded transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
+              title={`${TIME_SPEEDS[spd].label}: ${TIME_SPEEDS[spd].hint}`}
+              aria-label={`${TIME_SPEEDS[spd].label} speed (${TIME_SPEEDS[spd].hint})`}
+              className={`px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
                 speed === spd
                   ? 'bg-stone-900 text-white'
                   : 'text-stone-700 hover:bg-white/70'
               }`}
             >
-              {spd === 1 && <Play className="w-3 h-3" />}
-              <span>{spd}x</span>
+              {spd === 'steady' && <Play className="w-3 h-3" />}
+              <span>{TIME_SPEEDS[spd].label}</span>
             </button>
           ))}
         </div>

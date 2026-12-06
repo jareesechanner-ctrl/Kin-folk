@@ -1,3 +1,4 @@
+import { tickPlan } from './sim/constants';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Crown, PanelLeftOpen, PanelRightOpen, Swords } from 'lucide-react';
 import { BattleWatchPanel } from './components/BattleWatchPanel';
@@ -63,7 +64,7 @@ export default function App() {
     setWorldState(next);
   }, []);
 
-  const [speed, setSpeed] = useState<TimeSpeed>(1);
+  const [speed, setSpeed] = useState<TimeSpeed>('steady');
   const [overlay, setOverlay] = useState<MapOverlayMode>('none');
   const [tool, setTool] = useState<CreatorToolMode>({ kind: 'inspect' });
   const [selection, setSelection] = useState<SelectionTarget>(() => {
@@ -140,13 +141,13 @@ export default function App() {
     noticeTimerRef.current = window.setTimeout(() => setNotice(null), 3600);
   }, []);
 
-  // Simulation loop at 1x / 3x / 10x
+  // Simulation loop: Slow Burn, Steady, Brisk or Rush (several days per tick at the fastest speeds)
   useEffect(() => {
     if (!watching && (showingVictory || speed === 0 || activeBattleReportId)) return;
-    const intervalMs = watching || speed === 1 ? 650 : speed === 3 ? 220 : 75;
+    const { intervalMs, daysPerTick } = tickPlan(watching ? 'watch' : (speed as Exclude<TimeSpeed, 0>));
     const timer = window.setInterval(() => {
       const next = structuredClone(worldRef.current);
-      stepDay(next);
+      for (let d = 0; d < daysPerTick; d++) stepDay(next);
       setWorld(next);
     }, intervalMs);
 
@@ -388,7 +389,7 @@ export default function App() {
         <main className="flex-1 relative min-w-0 h-full">
           <WorldCanvas
             world={world}
-            speed={watching ? 1 : speed}
+            speed={watching ? 'watch' : speed}
             overlay={overlay}
             tool={tool}
             selection={selection}
@@ -461,7 +462,7 @@ export default function App() {
               <button type="button" onClick={() => {
                 setFollowPersonId(null);
                 setWatching({ armyId: battleToast.id, previousSpeed: speed });
-                setSpeed(1);
+                setSpeed('watch');
               }} className="inline-flex items-center gap-2 text-xs font-semibold text-amber-200">
                 <Swords className="w-4 h-4 shrink-0" aria-hidden="true" />
                 Battle at {world.settlements[battleToast.targetSettlementId]?.name ?? 'the frontier'}: Watch?
@@ -579,7 +580,7 @@ export default function App() {
           }}
           onWatchLocation={(r, c) => {
             setFollowPersonId(null);
-            setSpeed(1);
+            setSpeed('steady');
             setJumpRequest({ r, c, ts: Date.now() });
           }}
         />

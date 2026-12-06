@@ -19,7 +19,8 @@ export type ResourceType =
 
 export type Season = 'Spring' | 'Summer' | 'Autumn' | 'Winter';
 
-export type TimeSpeed = 0 | 1 | 3 | 10;
+/** 0 is paused; 'watch' is the fixed pace used while following a battle. */
+export type TimeSpeed = 0 | 'slow' | 'steady' | 'brisk' | 'rush' | 'watch';
 
 export interface Temperament {
   aggression: number; // 0 peaceful <-> 100 warlike
@@ -311,6 +312,10 @@ export interface Clan {
   vassalOfClanId?: string | null;
   popHistory: { year: number; pop: number }[];
   yearlyFoodProduced: number;
+  /** Food produced and eaten so far this season. */
+  seasonFood?: { produced: number; eaten: number };
+  /** Last season's food produced minus eaten. */
+  lastSeasonSurplus?: number;
   yearlyStats: YearlyClanStat[];
   weaponTier: number; // 0..3
   weaponProgress: number; // 0..100

@@ -1,3 +1,4 @@
+import { hasFoodSurplus } from './growth';
 import { foundingStreets, MAX_TOWN_SPACING, MIN_TOWN_SPACING, ringOf, spacedFromTowns, TOWN_REACH, wallRingTiles } from './cityPlan';
 import {
   canAffordBuilding,
@@ -315,7 +316,9 @@ export function evaluateClanAi(world: WorldState, clan: Clan, rng: SeededRNG) {
   }
 
   // Expansion: Found second settlement if crowded + ambitious
-  if (crowded && t.ambition >= 55 && settlements.length < 2 && pop >= 18 && clan.stockpile.wood >= 28) {
+  // ...and only while its farms feed everyone with food to spare
+  if (crowded && t.ambition >= 55 && settlements.length < 2 && pop >= 18 && clan.stockpile.wood >= 28 &&
+      hasFoodSurplus(clan, pop)) {
     tryFoundOutpost(world, clan, capital, rng);
   }
 

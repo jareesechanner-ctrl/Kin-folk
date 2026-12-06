@@ -30,7 +30,7 @@ Purely visual and deterministic (`src/engine/ambient.ts`), drawn in tile depth o
 - about one forest tile in seven has a stag, boar, wolf or bear (bears hibernate in winter; a few wolves roam hills);
 - sheep and cows graze open grass beside finished farms;
 - hand carts and ox wagons loop each connected network of finished roads and bridges;
-- longships sail on about one open-water tile in twenty, except in winter when the water freezes.
+- longships sail on about one lake or river tile in twenty, except in winter when the water freezes.
 
 ## Forest regrowth
 

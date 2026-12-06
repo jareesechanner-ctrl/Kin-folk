@@ -1,3 +1,4 @@
+import { closeFoodSeason, FOOD_PER_PERSON_PER_DAY, hasFoodSurplus, recordFoodEaten, recordFoodProduced } from './growth';
 import { canCloseFortification } from './buildings';
 import { markLogged } from './forest';
 import {
@@ -372,8 +373,9 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
     const settlement = world.settlements[p.settlementId];
 
     // 1. Eating & Hunger
-    if (clan.stockpile.food >= 0.28) {
-      clan.stockpile.food -= 0.28;
+    if (clan.stockpile.food >= FOOD_PER_PERSON_PER_DAY) {
+      clan.stockpile.food -= FOOD_PER_PERSON_PER_DAY;
+      recordFoodEaten(clan, FOOD_PER_PERSON_PER_DAY);
       p.hunger = Math.max(0, p.hunger - 14);
     } else {
       clan.stockpile.food = 0;
@@ -574,6 +576,7 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
       if (foodProducedToday > 0) {
         clan.stockpile.food += foodProducedToday;
         clan.yearlyFoodProduced = (clan.yearlyFoodProduced || 0) + foodProducedToday;
+        recordFoodProduced(clan, foodProducedToday);
       }
     }
 
@@ -790,8 +793,10 @@ export function stepPeopleSeasonal(world: WorldState, rng: SeededRNG) {
 
     // Births from married couples
     const housingCap = countClanHousing(world, clan.id);
-    const foodPerCapita = clan.stockpile.food / Math.max(1, members.length);
-    if (foodPerCapita >= 3 && members.length < housingCap + 8 && members.length < 130) {
+    // Children are only born while the clan's fields feed more than its people eat
+    const surplus = hasFoodSurplus(clan, members.length);
+    closeFoodSeason(clan);
+    if (surplus && members.length < housingCap + 8 && members.length < 130) {
       const pairedWomen = members.filter(
         (p) => p.gender === 'F' && p.age >= 18 && p.age <= 42 && p.partnerId && world.people[p.partnerId]?.alive
       );

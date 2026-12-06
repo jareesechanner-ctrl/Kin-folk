@@ -36,8 +36,9 @@ import {
   StitchRole,
   stitchTerrainProp,
 } from '../engine/stitchSprites';
+import { formationSlots } from '../engine/formations';
 import { herdFor, roadTours, shipFor, vehiclesOnRoads, wander, wildAnimalFor, type Vehicle } from '../engine/ambient';
-import { BUILDINGS, RESOURCE_INFO, WALL_TIERS, TERRAIN_INFO } from '../sim/constants';
+import { BUILDINGS, MIN_TICK_MS, RESOURCE_INFO, TIME_SPEEDS, WALL_TIERS, TERRAIN_INFO } from '../sim/constants';
 import { getRelation } from '../sim/diplomacy';
 import { getClanPeople } from '../sim/people';
 import { getBattleForces, getClanUnitType } from '../sim/war';
@@ -752,7 +753,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       }
       const elapsed = (now - startTime) / 1000;
       const rate = stateRef.current.speed;
-      const movementMs = rate === 1 ? 610 : rate === 3 ? 205 : rate === 10 ? 68 : 0;
+      // Walkers glide across a tile over most of a day, so they move smoothly at every speed
+      const movementMs = rate === 0 ? 0 : Math.max(MIN_TICK_MS, TIME_SPEEDS[rate].msPerDay * 0.94);
       const animFrame = Math.floor(elapsed * 2.8) % 4;
       const { world: w, overlay: ov, tool: tl, selection: sel, followPersonId: followId } =
         stateRef.current;
@@ -1739,14 +1741,15 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         const dyCenter = wallPoint ? wallPoint.oy + 76 : ay;
         const drawFormation = (ids: string[], x: number, y: number, unit: ArmyUnitType,
           color: string, gear: number, side: number) => {
-          ids.forEach((id, k) => {
+          // Readable formations: phalanx, archer arc or cavalry wedge, each soldier y-sorted on its own
+          const alive = ids.filter((id) => w.people[id]?.alive);
+          const faceSign = isFighting ? -side : (va.facing < 0 ? -1 : 1);
+          const melee = isFighting && phase === 'clash' ? stagger : 0;
+          formationSlots(alive.length, unit, faceSign, melee).forEach(({ dx, dy, index: k }) => {
+            const id = alive[k];
             const person = w.people[id];
-            if (!person?.alive) return;
-            const row = k % 5 - Math.min(4, ids.length - 1) / 2;
-            const rank = Math.floor(k / 5);
-            const flank = unit === 'Mounted Riders' && Math.abs(row) >= 1;
-            const sx = x + side * rank * 7;
-            const sy = y + row * (flank ? 9 : 6);
+            const sx = x + dx;
+            const sy = y + dy;
             const fighting = isFighting && phase === 'clash';
             const marching = va.moving || phase === 'clash';
             const swing = Math.sin(elapsed * 9 + k * 0.8) > 0;

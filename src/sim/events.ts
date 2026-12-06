@@ -67,36 +67,7 @@ export function triggerEmergentEvents(world: WorldState, rng: SeededRNG): string
     }
   }
 
-  // 4. Wandering Strangers asking to join (openness)
-  const openClan = rng.pick(aliveClans);
-  if (openClan.temperament.openness >= 50 && rng.chance(0.32)) {
-    const s = Object.values(world.settlements).find((x) => x.clanId === openClan.id);
-    if (s) {
-      const count = rng.int(1, 3);
-      for (let i = 0; i < count; i++) {
-        createPerson(
-          world,
-          {
-            clan: openClan,
-            settlement: s,
-            age: rng.int(18, 34),
-            history: [`Arrived as wandering traveler welcomed by ${openClan.name} (Y${world.year}).`],
-          },
-          rng
-        );
-      }
-      const fact = `${count} wandering travelers sought hearth and swore kin to ${openClan.name}.`;
-      seasonFacts.push(fact);
-      addEvent(world, {
-        category: 'life',
-        title: `Strangers join ${openClan.name}`,
-        description: fact,
-        clanId: openClan.id,
-        r: s.centerR,
-        c: s.centerC,
-      });
-    }
-  }
+  // 4. No wandering strangers: people are only born into households (see growth.ts)
 
   // 5. Lost Treasure in a Mine
   for (let r = 0; r < world.gridSize; r++) {

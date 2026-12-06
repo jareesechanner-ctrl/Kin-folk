@@ -147,8 +147,10 @@ test('drainage uses wood and advances only with adjacent builder labour', () => 
   const clan = Object.values(world.clans)[0];
   const town = Object.values(world.settlements).find(s => s.clanId === clan.id)!;
   const worker = Object.values(world.people).find(p => p.clanId === clan.id && p.age >= 16)!;
-  const site = world.grid.flat().find(tile => !tile.building && tile.ownerClanId === clan.id &&
+  // Tiles beside the centre are the paved plaza now; lift one paving stone for the marsh
+  const site = world.grid.flat().find(tile => tile.ownerClanId === clan.id &&
     Math.abs(tile.r - town.centerR) + Math.abs(tile.c - town.centerC) === 1)!;
+  site.building = null;
   site.terrain = 'marsh';
   const initialWood = clan.stockpile.wood;
   assert.equal(issueClearLandTask(world, site.r, site.c, clan.id).ok, true);

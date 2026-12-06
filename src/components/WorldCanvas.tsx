@@ -28,6 +28,7 @@ import {
   stitchBuildingArt,
   stitchRuinArt,
   drawMountainRocks,
+  drawMountainPeak,
   drawDockBoat,
   drawAmbient,
   stitchRoleFor,
@@ -1236,7 +1237,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             } else if (stamped) {
               const ore = ['stone', 'iron', 'gold'].includes(tile.resource ?? '');
               // Mountains: loose boulders from the sparse highland sheet instead of a solid rock block
-              if (!(terrain === 'mountains' && drawMountainRocks(ctx, r, c, ox, oy, ore))) {
+              const peak = terrain === 'mountains' && !tile.building && drawMountainPeak(ctx, tile, ox, oy, w.season === 'Winter');
+              if (!peak && !(terrain === 'mountains' && drawMountainRocks(ctx, r, c, ox, oy, ore))) {
                 drawStitchProp(ctx, prop!, ox, oy, { plainRock: terrain === 'mountains' && !ore });
               }
             }
@@ -1365,7 +1367,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               if (aIm && aIm.complete) bImg = aIm;
             }
 
-            const stitchArt = b.breached ? stitchRuinArt(b.type, r, c) : stitchBuildingArt(b.type, b.stage);
+            const stitchArt = b.breached ? stitchRuinArt(b.type, r, c) : stitchBuildingArt(b.type, b.stage, w.settlements[b.settlementId]?.stage);
             const roadLinks = () => ([[-1, 0, 'dr-1'], [1, 0, 'dr+1'], [0, -1, 'dc-1'], [0, 1, 'dc+1']] as const)
               .filter(([dr, dc]) => ['road', 'bridge', 'gatehouse'].includes(w.grid[r + dr]?.[c + dc]?.building?.type ?? ''))
               .map(([, , k]) => k as string);

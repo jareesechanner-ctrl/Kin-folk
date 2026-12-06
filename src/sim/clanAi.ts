@@ -1,3 +1,4 @@
+import { foundingStreets, MAX_TOWN_SPACING, MIN_TOWN_SPACING, ringOf, spacedFromTowns, TOWN_REACH, wallRingTiles } from './cityPlan';
 import {
   canAffordBuilding,
   canPlaceBuilding,
@@ -440,8 +441,10 @@ export function executeSelfBuild(
   }
   const wantsDefences = hasTenseNeighbor || t.aggression >= 60 || t.openness <= 38;
   if (wantsDefences && stageOrd >= 1) {
-    if (!counts.gatehouse) desiredQueue.push('gatehouse');
-    if ((counts.wall || 0) < 2) desiredQueue.push('wall');
+    // Gatehouses first where the avenues meet the wall ring, then the ring grows out from them
+    if ((counts.gatehouse || 0) < 4) desiredQueue.push('gatehouse');
+    // Wall stretches only from spare timber, so the ring never starves the houses and granaries
+    if ((counts.wall || 0) < wallRingTiles(world, capital).length && clan.stockpile.wood >= 140) desiredQueue.push('wall');
   }
   if (stageOrd >= 1) {
     if (!counts.smithy) desiredQueue.push('smithy');
@@ -452,9 +455,6 @@ export function executeSelfBuild(
   }
   if (stageOrd >= 2) {
     if (!counts.temple && t.piety >= 45) desiredQueue.push('temple');
-    if ((counts.wall || 0) < 3 && (hasTenseNeighbor || t.openness < 45 || t.aggression >= 55)) {
-      desiredQueue.push('wall');
-    }
     if (wantsDefences && (counts.watchtower || 0) < (hasTenseNeighbor ? 2 : 1)) desiredQueue.push('watchtower');
     if (!counts.docks) desiredQueue.push('docks');
     if (!counts.workshop) desiredQueue.push('workshop');
@@ -487,8 +487,8 @@ function findBuildSpot(
     .map((s) => ({ r: s.centerR, c: s.centerC }));
 
   const candidates: { r: number; c: number; score: number }[] = [];
-  for (let dr = -4; dr <= 4; dr++) {
-    for (let dc = -4; dc <= 4; dc++) {
+  for (let dr = -TOWN_REACH; dr <= TOWN_REACH; dr++) {
+    for (let dc = -TOWN_REACH; dc <= TOWN_REACH; dc++) {
       const r = settlement.centerR + dr;
       const c = settlement.centerC + dc;
       const res = canPlaceBuilding(world, r, c, type, clanId, preferBorder && (type === 'wall' || type === 'watchtower' || type === 'gatehouse'));
@@ -530,7 +530,7 @@ function tryFoundOutpost(
       const tile = world.grid[r][c];
       if (tile.ownerClanId || tile.building || !TERRAIN_INFO[tile.terrain].passable) continue;
       const dist = Math.hypot(r - capital.centerR, c - capital.centerC);
-      if (dist < 4.5 || dist > 9.5) continue;
+      if (dist < MIN_TOWN_SPACING || dist > MAX_TOWN_SPACING || !spacedFromTowns(world, r, c)) continue;
       const score =
         (tile.terrain === clan.homeTerrain ? 8 : 0) +
         (tile.terrain === 'grassland' ? 5 : 0) +
@@ -576,7 +576,13 @@ function tryFoundOutpost(
     m.history.push(`Pioneered the new settlement of ${sName} (Y${world.year}).`);
   }
 
-  placeBuilding(world, bestTile.r, bestTile.c, 'house', clan.id, { instant: true, free: true });
+  // A new town is laid out like the capital: a seat on the centre, plaza and short avenues, a first cottage
+  placeBuilding(world, bestTile.r, bestTile.c, 'longhouse', clan.id, { instant: true, free: true });
+  for (const t of foundingStreets(world, outpost, 4)) placeBuilding(world, t.r, t.c, 'road', clan.id, { instant: true, free: true });
+  const plot = world.grid.flat()
+    .filter((t) => ringOf(outpost, t.r, t.c) === 2)
+    .find((t) => !!placeBuilding(world, t.r, t.c, 'house', clan.id, { instant: true, free: true }));
+  if (plot) for (const m of movers) m.homeTile = { r: plot.r, c: plot.c };
   updateTerritory(world);
 
   addEvent(world, {

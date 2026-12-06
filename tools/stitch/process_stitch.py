@@ -112,6 +112,19 @@ SHEETS = [
     # Unclipped mines sheet: the quarry pit with tools (top right)
     dict(src='clean_unclipped_shallow_deep_mines_chroma_key', id='mines', kind='iso', key='magenta',
          boxes={'quarry': (512, 4, 1020, 504)}, base=True),
+    # Mountain peaks: granite peak, snow-capped twin peaks, iron-vein ridge, walkable pass. One tile wide.
+    dict(src='mountain_peaks_ridges_chroma_key', id='peaks', kind='prop', key='magenta', cols=2, rows=2,
+         names=['granite_peak', 'snow_peaks', 'iron_ridge', 'pass'], footprint=True, width=128),
+    # Straight grassless stone walls (2x1 on the sheet, drawn one tile wide). 'r' runs lower-left to upper-right.
+    dict(src='straight_stone_walls_2x1_grassless_chroma_key', id='swalls', kind='prop', key='magenta',
+         boxes={'stone_r': (70, 165, 466, 496), 'stone_c': (550, 165, 946, 496)}, footprint=True, width=128, neutral=True),
+    # Town tiers, housing growth and research buildings
+    dict(src='castles_houses_schools_research_chroma_key', id='castles', kind='iso', key='green', cols=3, rows=3,
+         names=['motte_keep', 'stone_castle', 'great_hall', 'thatch_hut', 'townhouse', 'stone_manor',
+                'schoolhouse', 'scriptorium', 'alchemist']),
+    # Late-era people: engineer, rifleman, scholar (6 columns like the villager sheet)
+    dict(src='modern_era_units_6x3_clan_neutral', id='modern', kind='char', key='magenta', cols=6, rows=3,
+         names=['engineer', 'rifleman', 'scholar'], height=72),
     # Ambient life. Animals and vehicles are stored at twice their on-map size and drawn at half scale.
     dict(src='wild_animals_6x3_animated_stag_boar_wolf', id='wild', kind='unit', key='magenta', cols=6, rows=3,
          height=48, names=[f'{n}{i}' for n in ('stag', 'boar', 'wolf') for i in range(1, 7)]),
@@ -435,7 +448,11 @@ def process(folder, preview=False):
                 for y in range(ch0):
                     for x in range(cw0):
                         r, g, b, a = px[x, y]
-                        if a and min(r, b) > g + 30:
+                        if a and sheet.get('neutral') and min(r, b) > g:
+                            # Grey stone: drop any magenta cast to plain grey of the same brightness
+                            v = (r + g + b) // 3
+                            px[x, y] = (v, v, v, a)
+                        elif a and min(r, b) > g + 30:
                             px[x, y] = (min(255, int(g * 1.25) + 10), g, int(g * 0.7), a)
                 box = crop.getchannel('A').point(lambda v: 255 if v >= 40 else 0).getbbox()
                 if box:

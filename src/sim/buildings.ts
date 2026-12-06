@@ -1,3 +1,5 @@
+import { zoningProblem } from './cityPlan';
+import { extractionSiteProblem } from './terrainRules';
 import { blocksTileEditing, findGridPath, NEIGHBOURS, tileMoveCost } from './pathfinding';
 import { BUILDINGS, STAGE_ORDER, TERRAIN_INFO, WALL_TIERS } from './constants';
 import { addEvent, getSettlementPeople, nextId } from './people';
@@ -42,7 +44,9 @@ export function canPlaceBuilding(
   if (!tile) return { ok: false, reason: 'Out of bounds' };
   const tInfo = TERRAIN_INFO[tile.terrain];
   if (!tInfo.buildable) return { ok: false, reason: `Cannot build on ${tInfo.label}` };
-  if (tile.building) return { ok: false, reason: 'Tile already occupied by a building' };
+  // A gatehouse may replace the town's own avenue road where it meets the wall ring
+  const gateOnRoad = type === 'gatehouse' && tile.building?.type === 'road' && tile.building.clanId === clanId;
+  if (tile.building && !gateOnRoad) return { ok: false, reason: 'Tile already occupied by a building' };
 
   const nearby = NEIGHBOURS.map(([dr, dc]) => world.grid[r + dr]?.[c + dc]);
   if (tile.ownerClanId && tile.ownerClanId !== clanId) return { ok: false, reason: 'Another clan owns this tile' };
@@ -51,13 +55,12 @@ export function canPlaceBuilding(
       (tile.terrain === 'mountains' && type !== 'mine' && type !== 'quarry')) {
     return { ok: false, reason: 'This building needs accessible land' };
   }
+  if (type === 'quarry' || type === 'mine') {
+    const problem = extractionSiteProblem(world, r, c);
+    if (problem) return { ok: false, reason: problem };
+  }
   if (type === 'docks' && tile.terrain !== 'coast' && !nearby.some(t => t?.terrain === 'lake')) {
     return { ok: false, reason: 'Docks require coast or land beside a lake' };
-  }
-  if (type === 'wall' || type === 'gatehouse' || type === 'watchtower') {
-    if (tile.ownerClanId !== clanId || nearby.every(t => t?.ownerClanId === clanId)) {
-      return { ok: false, reason: 'Build this on the clan’s border' };
-    }
   }
 
   const spec = BUILDINGS[type];
@@ -91,9 +94,8 @@ export function canPlaceBuilding(
     };
   }
 
-  if (bestDist > 5.5) {
-    return { ok: false, reason: 'Too far from settlement center' };
-  }
+  const zoning = zoningProblem(world, r, c, type, clanId);
+  if (zoning) return { ok: false, reason: zoning };
 
   return { ok: true };
 }

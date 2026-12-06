@@ -349,7 +349,7 @@ export const BUILDINGS: Record<BuildingType, BuildingSpec> = {
     cost: { wood: 16 },
     buildWork: 18,
     unlockStage: 'Hamlet',
-    allowedTerrains: ['hills', 'mountains', 'grassland', 'marsh'],
+    allowedTerrains: ['hills', 'mountains'],
     housing: 0,
     job: 'miner',
     defense: 2,

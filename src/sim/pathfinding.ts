@@ -1,3 +1,4 @@
+import { isMountainPass, MOUNTAIN_PASS_COST } from './terrainRules';
 import { TileData, WorldState } from './types';
 
 export interface GridPoint {
@@ -43,7 +44,8 @@ export function isEnemyIntactWall(tile: TileData, clanId?: string): boolean {
 
 export function tileMoveCost(world: WorldState, r: number, c: number, opts: PathOptions = {}): number {
   const tile = world.grid[r]?.[c];
-  if (!tile || tile.terrain === 'mountains') return Infinity;
+  if (!tile) return Infinity;
+  if (tile.terrain === 'mountains') return isMountainPass(tile) ? MOUNTAIN_PASS_COST : Infinity;
   const b = tile.building?.stage === 'complete' ? tile.building : null;
   if (b && !b.breached && (b.type === 'wall' || (b.type === 'gatehouse' && b.clanId !== opts.moverClanId))) {
     return Infinity;

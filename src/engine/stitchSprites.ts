@@ -1,7 +1,7 @@
 // Stitch "Chronicles of the Clanmaker" sprites, cleaned by tools/stitch/process_stitch.py.
 // Everything here is optional art: if an atlas has not loaded, callers fall back to the drawn art.
 import { forestStageOf, roadFlankTrees } from '../sim/forest';
-import type { ArmyUnitType, BuildingType, ConstructionStage, Person, TerrainType, TileData } from '../sim/types';
+import type { ArmyUnitType, BuildingType, ConstructionStage, Person, SettlementStage, TerrainType, TileData } from '../sim/types';
 
 interface Frame { x: number; y: number; w: number; h: number; ax: number; ay: number; links?: string[] }
 interface Sheet { image: string; kind: 'char' | 'mask' | 'iso' | 'prop'; frames: Record<string, Frame> }
@@ -237,7 +237,9 @@ const COMPLETE_ART: Partial<Record<BuildingType, [string, string]>> = {
 };
 
 /** Building art for a tile. Walls, gatehouses, roads and bridges keep the game's own drawing. */
-export function stitchBuildingArt(type: BuildingType, stage: ConstructionStage): [string, string] | null {
+export function stitchBuildingArt(
+  type: BuildingType, stage: ConstructionStage, townStage?: SettlementStage,
+): [string, string] | null {
   if (type === 'wall' || type === 'gatehouse' || type === 'bridge') return null;
   // Roads have no finished art of their own, but are staked out like any other build while under way
   if (type === 'road') return stage === 'complete' ? null : ['construction', 'foundation'];
@@ -245,6 +247,17 @@ export function stitchBuildingArt(type: BuildingType, stage: ConstructionStage):
   if (stage === 'foundation') return ['construction', 'foundation'];
   if (stage === 'framing') return ['construction', 'framing'];
   if (stage === 'finishing') return ['construction', 'finishing'];
+  if (townStage && ready('castles')) {
+    // Housing grows with the town: thatch huts, cottages, timber townhouses, stone manors.
+    if (type === 'house') {
+      return townStage === 'Hamlet' ? ['castles', 'thatch_hut'] : townStage === 'Village' ? COMPLETE_ART.house!
+        : townStage === 'Town' ? ['castles', 'townhouse'] : ['castles', 'stone_manor'];
+    }
+    // The clan seat: longhouse, then a great hall, then a stone castle
+    if (type === 'longhouse' && townStage !== 'Hamlet' && townStage !== 'Village') {
+      return townStage === 'Town' ? ['castles', 'great_hall'] : ['castles', 'stone_castle'];
+    }
+  }
   return COMPLETE_ART[type]!;
 }
 
@@ -327,9 +340,26 @@ export function drawStitchDefence(
       ctx.rect(ox + 52, oy - 40, 24, 208);
       ctx.clip('evenodd');
     }
-    drawStitchFrame(ctx, 'walls2', modular, ox + 64, oy + 96, 1, type === 'gatehouse' && axis === 'c');
+    drawStitchFrame(ctx, 'walls2', modular, ox + 64, oy + 96, fitScale('walls2', modular), type === 'gatehouse' && axis === 'c');
     ctx.restore();
     return true;
+  }
+  // Stone walls: straight grassless segments, the modular turret at corners
+  if (type === 'wall' && tier >= 2) {
+    const [sheet, piece] = axis === 'corner' ? ['walls2', 'stone_v_turret'] : ['swalls', axis === 'c' ? 'stone_c' : 'stone_r'];
+    if (frameOf(sheet, piece)) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (breached) {
+        ctx.beginPath();
+        ctx.rect(ox - 40, oy - 40, 208, 208);
+        ctx.rect(ox + 52, oy - 40, 24, 208);
+        ctx.clip('evenodd');
+      }
+      drawStitchFrame(ctx, sheet, piece, ox + 64, oy + 96, fitScale(sheet, piece));
+      ctx.restore();
+      return true;
+    }
   }
   let name: string;
   let flip = axis === 'c';
@@ -425,6 +455,22 @@ export function drawMountainRocks(
   return true;
 }
 
+/**
+ * Mountain tiles from the peaks sheet: walkable passes, iron-vein ridges where the tile holds iron,
+ * snow-capped twin peaks in winter and on some high tiles, granite peaks elsewhere. One tile wide.
+ */
+export function drawMountainPeak(
+  ctx: CanvasRenderingContext2D, tile: Pick<TileData, 'r' | 'c' | 'resource' | 'mountainPass'>,
+  ox: number, oy: number, winter: boolean,
+): boolean {
+  if (!ready('peaks')) return false;
+  const { r, c } = tile;
+  const name = tile.mountainPass ? 'pass'
+    : tile.resource === 'iron' ? 'iron_ridge'
+      : winter || tileHash(r, c, 31) < 0.3 ? 'snow_peaks' : 'granite_peak';
+  return drawStitchFrame(ctx, 'peaks', name, ox + 64, oy + 96, fitScale('peaks', name), tileHash(r, c, 32) < 0.5);
+}
+
 /** A fishing longship moored on a water tile beside a dock, rocking gently. */
 export function drawDockBoat(
   ctx: CanvasRenderingContext2D, r: number, c: number, ox: number, oy: number, time: number,
@@ -465,7 +511,20 @@ export function drawRoadDecal(ctx: CanvasRenderingContext2D, needed: string[], o
 
 /** Draw iso art so its ground diamond sits on the tile whose 128x128 cell starts at (ox, oy). */
 export function drawStitchTile(ctx: CanvasRenderingContext2D, art: [string, string], ox: number, oy: number): boolean {
-  return drawStitchFrame(ctx, art[0], art[1], ox + 64, oy + 96);
+  return drawStitchFrame(ctx, art[0], art[1], ox + 64, oy + 96, fitScale(art[0], art[1], maxWidthFor(art[1])));
+}
+
+/** Tile width in screen pixels. Art is never drawn wider than this (keeps and castles up to 1.2x). */
+export const TILE_W = 128;
+const WIDE_ART = new Set(['stone_castle', 'motte_keep', 'great_hall', 'clan_hall']);
+function maxWidthFor(name: string): number {
+  return WIDE_ART.has(name) ? TILE_W * 1.2 : TILE_W;
+}
+
+/** Scale that keeps a frame within maxW pixels wide (never enlarges). */
+export function fitScale(sheetId: string, name: string, maxW = TILE_W): number {
+  const f = frameOf(sheetId, name);
+  return f && f.w > maxW ? maxW / f.w : 1;
 }
 
 // Ambient life sheets (wild, herd, carts): six-frame rows that all face right, stored at twice map size.

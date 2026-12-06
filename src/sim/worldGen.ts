@@ -1,3 +1,5 @@
+import { foundingStreets, MAX_TOWN_SPACING, MIN_TOWN_SPACING, ringOf } from './cityPlan';
+import { openMountainPasses } from './terrainRules';
 import { placeBuilding, updateSettlementStages, updateTerritory } from './buildings';
 import { evaluateClanAi } from './clanAi';
 import {
@@ -150,6 +152,15 @@ export function generateWorldGrid(seed: string): { grid: TileData[][]; rng: Seed
     }
   }
 
+  // Open a couple of mountain passes. Picked from the seed without drawing on rng, so the rest of the
+  // world (and every seeded test) is unchanged.
+  let draw = 0;
+  openMountainPasses(grid, (n) => {
+    let h = 2166136261;
+    for (const ch of `${seed}:pass:${draw++}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+    return (h >>> 0) % n;
+  });
+
   return { grid, rng };
 }
 
@@ -217,12 +228,12 @@ export function findBestHomeTile(
         const d = Math.hypot(s.centerR - r, s.centerC - c);
         if (d < minDist) minDist = d;
       }
-      if (minDist < 5.5) continue;
+      if (minDist < MIN_TOWN_SPACING) continue;
 
       let score = tile.terrain === preferred ? 20 : 0;
       if (tile.terrain === 'grassland') score += 8;
       if (tile.resource) score += 5;
-      if (existing.length > 0 && minDist >= 6 && minDist <= 12) score += 6;
+      if (existing.length > 0 && minDist <= MAX_TOWN_SPACING) score += 6;
       if (score > bestScore) {
         bestScore = score;
         best = { r, c };
@@ -302,32 +313,20 @@ export function foundClanAt(
   world.clans[clanId] = clan;
   world.settlements[setId] = settlement;
 
-  // Place starter Clan Hall + 1 cottage + 1 food/resource building nearby
+  // Lay the town out: clan seat on the centre, a paved plaza round it and the two main avenues
   placeBuilding(world, r, c, 'longhouse', clanId, { instant: true, free: true });
+  const streets = foundingStreets(world, settlement);
+  for (const t of streets) placeBuilding(world, t.r, t.c, 'road', clanId, { instant: true, free: true });
 
-  const neighbors = [
-    [r + 1, c],
-    [r - 1, c],
-    [r, c + 1],
-    [r, c - 1],
-    [r + 1, c + 1],
-    [r - 1, c - 1],
-    [r + 1, c - 1],
-    [r - 1, c + 1],
-  ];
-  let placedHouse = false;
-  let placedProd = false;
-  for (const [nr, nc] of neighbors) {
-    const nt = world.grid[nr]?.[nc];
-    if (!nt || nt.building || !TERRAIN_INFO[nt.terrain].buildable) continue;
-    if (!placedHouse) {
-      placedHouse = !!placeBuilding(world, nr, nc, 'house', clanId, { instant: true, free: true });
-    } else if (!placedProd) {
-      const choices = { coast: 'docks', river: null, lake: null, grassland: 'farm',
-        hills: 'farm', marsh: 'lumber_camp', forest: 'lumber_camp', mountains: 'mine' } as const;
-      const type = choices[nt.terrain];
-      if (type) placedProd = !!placeBuilding(world, nr, nc, type, clanId, { instant: true, free: true });
-    }
+  // First cottage on the inner ring fronting an avenue; first food or timber site out in the fields
+  const byDistance = (a: { r: number; c: number }, b: { r: number; c: number }) =>
+    Math.hypot(a.r - r, a.c - c) - Math.hypot(b.r - r, b.c - c);
+  const land = world.grid.flat().filter((t) => !t.building && ringOf(settlement, t.r, t.c) <= 7).sort(byDistance);
+  land.find((t) => ringOf(settlement, t.r, t.c) >= 2 && !!placeBuilding(world, t.r, t.c, 'house', clanId, { instant: true, free: true }));
+  // Food first: a farm if there is fertile ground in reach, else docks, else a lumber camp
+  for (const type of ['farm', 'docks', 'lumber_camp'] as const) {
+    if (land.some((t) => ringOf(settlement, t.r, t.c) >= 5 &&
+      !!placeBuilding(world, t.r, t.c, type, clanId, { instant: true, free: true }))) break;
   }
 
   // Create starting people with realistic ages & pairs

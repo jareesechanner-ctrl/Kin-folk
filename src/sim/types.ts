@@ -136,6 +136,8 @@ export interface TileData {
   regrowthSeasons?: number;
   /** Set once the tile is built on or cleared for a hut; it will not grow back. */
   regrowthHalted?: boolean;
+  /** A walkable saddle through a mountain range, opened at world generation. */
+  mountainPass?: boolean;
   clearingTask?: {
     clanId: string;
     progress: number; // 0..100

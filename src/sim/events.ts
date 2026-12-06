@@ -1,5 +1,6 @@
-import { updateTerritory } from './buildings';
-import { SEASON_EFFECTS } from './constants';
+import { foundingStreets, MAX_TOWN_SPACING, MIN_TOWN_SPACING, spacedFromTowns } from './cityPlan';
+import { placeBuilding, updateTerritory } from './buildings';
+import { SEASON_EFFECTS, TERRAIN_INFO } from './constants';
 import { arrangeClanMarriage, getRelation } from './diplomacy';
 import { addEvent, createPerson, getClanPeople, nextId } from './people';
 import { SeededRNG } from './rng';
@@ -195,9 +196,9 @@ function splitClan(
   for (let r = 2; r < world.gridSize - 2; r++) {
     for (let c = 2; c < world.gridSize - 2; c++) {
       const tile = world.grid[r][c];
-      if (!tile.ownerClanId && !tile.building && tile.terrain !== 'lake') {
+      if (!tile.ownerClanId && !tile.building && TERRAIN_INFO[tile.terrain].passable && TERRAIN_INFO[tile.terrain].buildable) {
         const d = Math.hypot(r - cap.centerR, c - cap.centerC);
-        if (d >= 5 && d <= 8.5) {
+        if (d >= MIN_TOWN_SPACING && d <= MAX_TOWN_SPACING && spacedFromTowns(world, r, c)) {
           site = { r, c };
           break;
         }
@@ -285,6 +286,9 @@ function splitClan(
   newLeader.isNotable = true;
   newLeader.notableTitle = 'Rebel Founder';
 
+  // The breakaway town is laid out like any other: a seat, a plaza and short avenues
+  placeBuilding(world, site.r, site.c, 'longhouse', newId, { instant: true, free: true });
+  for (const t of foundingStreets(world, settlement, 4)) placeBuilding(world, t.r, t.c, 'road', newId, { instant: true, free: true });
   updateTerritory(world);
 
   const fact = `Discontent tore ${parentClan.name} in two as ${newLeader.name} led a faction to found ${newName}.`;

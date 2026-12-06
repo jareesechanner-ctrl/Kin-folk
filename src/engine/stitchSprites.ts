@@ -1,6 +1,7 @@
 // Stitch "Chronicles of the Clanmaker" sprites, cleaned by tools/stitch/process_stitch.py.
 // Everything here is optional art: if an atlas has not loaded, callers fall back to the drawn art.
-import type { ArmyUnitType, BuildingType, ConstructionStage, Person, TerrainType } from '../sim/types';
+import { forestStageOf, roadFlankTrees } from '../sim/forest';
+import type { ArmyUnitType, BuildingType, ConstructionStage, Person, TerrainType, TileData } from '../sim/types';
 
 interface Frame { x: number; y: number; w: number; h: number; ax: number; ay: number }
 interface Sheet { image: string; kind: 'char' | 'mask' | 'iso' | 'prop'; frames: Record<string, Frame> }
@@ -196,18 +197,62 @@ export function stitchBuildingArt(type: BuildingType, stage: ConstructionStage):
   return COMPLETE_ART[type]!;
 }
 
-export function stitchTerrainArt(
-  terrain: TerrainType, opts: { winter: boolean; cleared: boolean },
-): [string, string] | null {
-  if (opts.cleared) return ['terrain', 'cleared'];
-  switch (terrain) {
-    case 'grassland':
-    case 'hills': return ['terrain', opts.winter ? 'snow' : 'grass'];
-    case 'forest': return ['terrain', 'forest'];
-    case 'mountains': return ['terrain', 'rocks'];
-    case 'marsh': return ['terrain', 'marsh'];
-    default: return null;
-  }
+/**
+ * Props from the seamless sheet's bottom row, stamped on the game's own drawn ground:
+ * a tree cluster on forest, felled logs on land being cleared, a rock outcrop on mountains
+ * (with its ore flecks only where the tile holds stone, iron or gold).
+ * Flat ground (grass, hills, marsh, snow, water) is never tiled with Stitch art.
+ */
+export function stitchTerrainProp(
+  terrain: TerrainType, opts: { resource: string | null | undefined; clearing: boolean },
+): string | null {
+  if (opts.clearing) return 'logs_stumps';
+  if (terrain === 'forest') return 'tree_cluster';
+  if (terrain === 'mountains') return 'ore_outcrop';
+  return null;
+}
+
+export function isStitchReady(sheetId: string): boolean {
+  return ready(sheetId);
+}
+
+/** Stamp a prop with its base on the centre of the tile whose 128x128 cell starts at (ox, oy). */
+export function drawStitchProp(
+  ctx: CanvasRenderingContext2D, name: string, ox: number, oy: number, opts: { plainRock?: boolean } = {},
+): boolean {
+  ctx.save();
+  if (opts.plainRock) ctx.filter = 'saturate(0) brightness(0.95)';
+  const scale = name === 'ore_outcrop' ? 1.35 : 1;
+  const ok = drawStitchFrame(ctx, 'props', name, ox + 64, oy + (name === 'tree_cluster' ? 108 : 106), scale);
+  ctx.restore();
+  return ok;
+}
+
+/**
+ * Forest regrowth art from the sparse-forest sheet: stumps, saplings, a young sparse grove, or one of
+ * two mature edge groves (picked per tile so a forest is a varied mix, not one repeated block).
+ * Returns false when the tile shows no regrowth stage or the art has not loaded.
+ */
+export function drawForestStage(
+  ctx: CanvasRenderingContext2D, tile: Pick<TileData, 'r' | 'c' | 'terrain' | 'forestStage'>, ox: number, oy: number,
+): boolean {
+  const stage = forestStageOf(tile);
+  if (!stage || !ready('regrowth')) return false;
+  const name = stage === 4 ? (((tile.r * 7 + tile.c * 13) & 3) === 0 ? 'stage4_b' : 'stage4_a') : `stage${stage}`;
+  // Small per-tile nudge so neighbouring groves do not line up in rows
+  const jx = (((tile.r * 31 + tile.c * 17) % 9) - 4);
+  return drawStitchFrame(ctx, 'regrowth', name, ox + 64 + jx, oy + 106);
+}
+
+/** Roads through forest: one or two mature edge trees left standing on the free corners of the tile. */
+export function drawRoadFlankTrees(
+  ctx: CanvasRenderingContext2D, tile: Pick<TileData, 'r' | 'c' | 'terrain' | 'forestStage'>, ox: number, oy: number,
+): boolean {
+  const trees = roadFlankTrees(tile);
+  if (!trees.length || !ready('regrowth')) return false;
+  const spots = (tile.r + tile.c) % 2 ? [[18, 100], [110, 100]] : [[110, 100], [18, 100]];
+  trees.forEach((name, i) => drawStitchFrame(ctx, 'regrowth', name, ox + spots[i][0], oy + spots[i][1]));
+  return true;
 }
 
 /** Draw iso art so its ground diamond sits on the tile whose 128x128 cell starts at (ox, oy). */

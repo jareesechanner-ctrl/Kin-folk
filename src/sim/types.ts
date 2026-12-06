@@ -131,6 +131,11 @@ export interface TileData {
   settlementId: string | null;
   claimSettlementId?: string;
   building: BuildingInstance | null;
+  /** Forest regrowth after logging: 1 stumps, 2 saplings, 3 young grove, 4 mature grove (see forest.ts). */
+  forestStage?: 1 | 2 | 3 | 4;
+  regrowthSeasons?: number;
+  /** Set once the tile is built on or cleared for a hut; it will not grow back. */
+  regrowthHalted?: boolean;
   clearingTask?: {
     clanId: string;
     progress: number; // 0..100

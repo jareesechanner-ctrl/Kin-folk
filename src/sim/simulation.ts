@@ -4,6 +4,7 @@ import { evaluateClanAi, executeSelfBuild } from './clanAi';
 import { DAYS_PER_SEASON, MAX_DIVINE_FAVOUR, SEASONS } from './constants';
 import { stepDiplomacySeasonal } from './diplomacy';
 import { triggerEmergentEvents, writeSeasonalChronicle } from './events';
+import { stepForestRegrowth } from './forest';
 import {
   addEvent,
   assignJobsAndWorkplaces,
@@ -111,6 +112,7 @@ export function stepSeason(world: WorldState, rng: SeededRNG) {
   world.divineFavour = Math.min(MAX_DIVINE_FAVOUR, world.divineFavour + 4);
 
   stepPeopleSeasonal(world, rng);
+  stepForestRegrowth(world);
   updateSettlementStages(world);
   updateTerritory(world);
 

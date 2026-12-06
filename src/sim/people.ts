@@ -1,4 +1,5 @@
 import { canCloseFortification } from './buildings';
+import { markLogged } from './forest';
 import {
   ALL_TRAITS,
   BUILDINGS,
@@ -409,15 +410,18 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
           wt.resource = 'food';
           wt.resourceAmount = 75;
           wt.clearingTask = null;
-          if (oldTerrain === 'forest') clan.stockpile.wood += 14;
-          else {
+          if (oldTerrain === 'forest') {
+            clan.stockpile.wood += 14;
+            // Felled forest leaves stumps that regrow unless the land is put to use
+            markLogged(wt);
+          } else {
             clan.stockpile.clay += 8;
             clan.stockpile.herbs += 5;
           }
           addEvent(world, {
             category: 'clan',
             title: `${clan.name} clears ${oldTerrain}`,
-            description: `${p.name} and ${clan.name}'s workers cleared ${oldTerrain} at (${wt.r}, ${wt.c}) into open farmland.`,
+            description: `${p.name} and ${clan.name}'s workers cleared ${oldTerrain} at (${wt.r}, ${wt.c}) into open farmland${oldTerrain === 'forest' ? ', leaving stumps that will regrow if left alone' : ''}.`,
             clanId: clan.id,
             personId: p.id,
             r: wt.r,

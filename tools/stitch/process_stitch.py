@@ -31,6 +31,8 @@ OUT_MANIFEST = os.path.join(OUT_IMG, 'manifest.json')
 CHAR_COLS = ['idle', 'walk1', 'walk2', 'work', 'back', 'garment']
 
 # kind: char = person frames (anchor at feet), iso = ground-diamond art, prop = free-standing object
+# Not shipped (still in the Stitch zip): base terrain tiles and roads (the ground is drawn so it stays seamless),
+# map markers, elemental effects, advanced/modern buildings and the cinematic siege mock-up.
 SHEETS = [
     dict(src='villager_6x3_sprite_sheet_clan_neutral', id='villager', kind='char', key='magenta',
          cols=6, rows=3, names=['farmer', 'smith', 'spearman'], height=72),
@@ -55,20 +57,25 @@ SHEETS = [
          names=['wheat_farm', 'fishing_dock', 'watermill', 'orchard']),
     dict(src='livestock_supply_carts_cavalry_chroma_key', id='livestock', kind='iso', key='green', cols=2, rows=2,
          names=['wagon', 'pasture', 'rider', 'mule']),
-    dict(src='map_markers_banners_camp_chroma_key', id='markers', kind='iso', key='green', cols=2, rows=2,
-         names=['banner', 'totem', 'select_ring', 'camp']),
-    dict(src='elemental_environment_interactions_chroma_key', id='elements', kind='iso', key='green', cols=2, rows=2,
-         names=['storm', 'burning', 'flood', 'snowed_in']),
-    # border_defenses_walls is skipped: its grass plates are the same green as the key colour, so the
-    # ground diamond is lost and the pieces cannot be anchored. The game keeps its drawn walls instead.
-    # squash: the flat grass tile's top face is ~53 px tall after scaling where the game's is 32 px
-    dict(src='base_terrain_biome_tiles_chroma_key', id='terrain', kind='iso', key='green', cols=3, rows=3, squash=0.61,
-         names=['grass', 'forest', 'cleared', 'river_straight', 'river_bend', 'rocks', 'marsh', 'farmland', 'snow']),
-    dict(src='isometric_roads_bridges_chroma_key', id='roads', kind='iso', key='green', cols=3, rows=3, squash=0.87,
-         names=['dirt_straight', 'dirt_corner', 'dirt_cross', 'cobble_straight', 'cobble_corner', 'cobble_t',
-                'bridge_a', 'bridge_b', 'dirt_t']),
+    # Bridge decks only: the wooden span is cut out of the bridge pieces so it sits on the game's own water
+    dict(src='isometric_roads_bridges_chroma_key', id='bridges', kind='iso', key='green', cols=3, rows=3, squash=0.87,
+         names=[None] * 6 + ['deck_a', 'deck_b'], filter='wood'),
+    # Seamless sheet: only the bottom row (props without a ground plate) is used; the ground stays drawn
+    dict(src='seamless_borderless_terrain_props_chroma_key', id='props', kind='prop', key='magenta', cols=3, rows=3,
+         names=[None] * 6 + ['tree_cluster', 'logs_stumps', 'ore_outcrop'],
+         widths={'tree_cluster': 118, 'logs_stumps': 84, 'ore_outcrop': 78}),
     dict(src='siege_weapons_chroma_key', id='siege', kind='prop', key='green', cols=2, rows=2,
          names=['ram', 'trebuchet', 'siege_tower', 'ballista'], width=96),
+    # Forest regrowth stages: a free-form sheet, so each piece is a hand-picked box (1024px source).
+    # stage1 = stumps, stage2 = saplings, stage3 = young sparse grove, stage4 = mature edge groves,
+    # edge_pine / edge_oak = single trees left flanking roads cut through forest.
+    dict(src='sparse_forest_regrowth_stages_chroma_key', id='regrowth', kind='prop', key='magenta',
+         boxes={'stage1': (20, 40, 478, 272), 'stage2': (548, 8, 1004, 342),
+                'stage3': (30, 395, 388, 684), 'stage4_a': (6, 688, 344, 996),
+                'stage4_b': (505, 418, 772, 968), 'edge_pine': (352, 458, 502, 864),
+                'edge_oak': (822, 436, 1023, 975)},
+         widths={'stage1': 86, 'stage2': 96, 'stage3': 100, 'stage4_a': 112, 'stage4_b': 68,
+                 'edge_pine': 36, 'edge_oak': 50}),
 ]
 
 
@@ -222,6 +229,45 @@ def iso_anchor(crop, box):
     return lower[-1][0], lower[-1][1]
 
 
+def keep_wood(crop):
+    """Erase everything but brown timber and its dark outline. Returns the deck direction on screen:
+    'down' if it runs from upper-left to lower-right, 'up' otherwise."""
+    w, h = crop.size
+    px = crop.load()
+    wood = [[False] * w for _ in range(h)]
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if a > 40 and r > g + 6 and g >= b - 6 and r - b > 28 and r > 70:
+                wood[y][x] = True
+    pts = []
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if not a:
+                continue
+            keep = wood[y][x]
+            if not keep and (r + g + b) / 3 < 75:
+                keep = any(wood[yy][xx] for yy in range(max(0, y - 2), min(h, y + 3))
+                           for xx in range(max(0, x - 2), min(w, x + 3)))
+            if keep:
+                if wood[y][x]:
+                    pts.append((x, y))
+            else:
+                px[x, y] = (0, 0, 0, 0)
+    # Keep the deck; drop flecks and the thin bank edges left beside it
+    islands = components(crop)
+    for count, _, island in islands[1:]:
+        if count < islands[0][0] * 0.25:
+            for x, y in island:
+                px[x, y] = (0, 0, 0, 0)
+    if not pts:
+        return None
+    mx = sum(p[0] for p in pts) / len(pts); my = sum(p[1] for p in pts) / len(pts)
+    cov = sum((p[0] - mx) * (p[1] - my) for p in pts)
+    return 'down' if cov > 0 else 'up'
+
+
 def feet_anchor(crop, box):
     x0, y0, x1, y1 = box
     a = crop.getchannel('A').load()
@@ -239,7 +285,7 @@ def process(folder, preview=False):
         path = os.path.join(folder, sheet['src'], 'screen.jpeg')
         img = Image.open(path).convert('RGB')
         W, H = img.size
-        cols, rows = sheet['cols'], sheet['rows']
+        cols, rows = sheet.get('cols', 1), sheet.get('rows', 1)
         cw, ch = W / cols, H / rows
         frames = []
         if sheet['kind'] == 'mask':
@@ -258,13 +304,35 @@ def process(folder, preview=False):
         else:
             sheet_frames = []
             squash = {}
-            for row in range(rows):
+            spans = {}
+            for name, bx in sheet.get('boxes', {}).items():
+                sx = W / 1024
+                cell_box = tuple(int(v * sx) for v in bx)
+                crop = key_cell(img, cell_box, sheet['key'])
+                comps = components(crop)
+                px = crop.load()
+                cw0, ch0 = crop.size
+                for count, (bx0, by0, bx1, by1), pts in comps:
+                    # Drop specks and slivers of neighbouring pieces cut by the box edge
+                    if count < 12 or (count < comps[0][0] * 0.3 and (bx0 == 0 or by0 == 0 or bx1 == cw0 or by1 == ch0)):
+                        for x, y in pts:
+                            px[x, y] = (0, 0, 0, 0)
+                # Magenta bleeds into enclosed gaps and small leaves: turn any pink cast into dark bark-brown
+                for y in range(ch0):
+                    for x in range(cw0):
+                        r, g, b, a = px[x, y]
+                        if a and min(r, b) > g + 30:
+                            px[x, y] = (min(255, int(g * 1.25) + 10), g, int(g * 0.7), a)
+                box = crop.getchannel('A').point(lambda v: 255 if v >= 40 else 0).getbbox()
+                if box:
+                    sheet_frames.append((name, cell_box, crop, box))
+            for row in range(rows if not sheet.get('boxes') else 0):
                 for col in range(cols):
                     i = row * cols + col
                     if sheet['kind'] == 'char':
                         name = f"{sheet['names'][row]}_{CHAR_COLS[col]}"
                     else:
-                        if i >= len(sheet['names']):
+                        if i >= len(sheet['names']) or not sheet['names'][i]:
                             continue
                         name = sheet['names'][i]
                     cell_box = (int(col * cw), int(row * ch), int((col + 1) * cw), int((row + 1) * ch))
@@ -289,9 +357,11 @@ def process(folder, preview=False):
                     # Some sheets draw a steeper diamond than the game's 2:1 tiles; squash those to fit
                     if sheet.get('squash'):
                         squash[name] = sheet['squash']
+                    if sheet.get('filter') == 'wood':
+                        spans[name] = keep_wood(crop)
                     anchor = ((lx + rx) / 2 - box[0], cy - box[1])
                 else:
-                    s = sheet['width'] / (box[2] - box[0])
+                    s = sheet.get('widths', {}).get(name, sheet.get('width', 96)) / (box[2] - box[0])
                     ax, ay = feet_anchor(crop, box)
                     anchor = (ax - box[0], ay - box[1])
                 frames.append((name, crop.crop(box), s, anchor))
@@ -305,6 +375,7 @@ def process(folder, preview=False):
         scaled = []
         if sheet['kind'] == 'mask':
             squash = {}
+            spans = {}
         for name, im, s, anchor in frames:
             nw, nh = max(1, round(im.size[0] * s)), max(1, round(im.size[1] * s * squash.get(name, 1.0)))
             scaled.append((name, im.resize((nw, nh), Image.LANCZOS), s, anchor))
@@ -326,6 +397,8 @@ def process(folder, preview=False):
             else:
                 ax, ay = round(anchor[0] * s, 1), round(anchor[1] * s * squash.get(name, 1.0), 1)
             entry['frames'][name] = {'x': fx, 'y': fy, 'w': im.size[0], 'h': im.size[1], 'ax': ax, 'ay': ay}
+            if spans.get(name):
+                entry['frames'][name]['span'] = spans[name]
             if squash.get(name, 1.0) != 1.0:
                 entry['frames'][name]['squash'] = round(squash[name], 3)
         atlas.save(os.path.join(OUT_IMG, f"{sheet['id']}.png"), optimize=True)

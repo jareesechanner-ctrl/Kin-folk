@@ -16,13 +16,17 @@ import {
   drawStitchFrame,
   drawStitchPerson,
   drawStitchRider,
+  drawForestStage,
+  drawRoadFlankTrees,
+  drawStitchProp,
   drawStitchTile,
+  isStitchReady,
   loadStitchSprites,
   stitchBuildingArt,
   stitchRoleFor,
   StitchPose,
   StitchRole,
-  stitchTerrainArt,
+  stitchTerrainProp,
 } from '../engine/stitchSprites';
 import { BUILDINGS, RESOURCE_INFO, WALL_TIERS, TERRAIN_INFO } from '../sim/constants';
 import { getRelation } from '../sim/diplomacy';
@@ -635,6 +639,93 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       ctx.closePath();
     };
 
+    // Seeded 0..1 noise per tile, so speckles never repeat in stripes and never flicker
+    const tileNoise = (r: number, c: number, i: number) => {
+      let h = Math.imul(r + 1, 73856093) ^ Math.imul(c + 1, 19349663) ^ Math.imul(i + 1, 83492791);
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+    };
+
+    /** Flat ground: one continuous fill per terrain with seeded speckles, tufts, flowers and reeds. */
+    const drawGround = (ox: number, oy: number, r: number, c: number, ground: string, season: string) => {
+      const winter = season === 'Winter';
+      const palette: Record<string, [string, string, string]> = winter
+        ? { grassland: ['#dfe5e4', '#c3ccd0', '#f6f8f8'], hills: ['#d4dad6', '#b9c1c0', '#f1f3f2'],
+          marsh: ['#bccac6', '#97aaa8', '#e5ecea'], forest: ['#cdd5cf', '#aab7b1', '#eef2ef'],
+          mountains: ['#c4c6c4', '#a2a6a6', '#e9ebea'] }
+        : { grassland: season === 'Autumn' ? ['#8b8a56', '#76723f', '#a39f66'] : ['#7c9454', '#69814a', '#93aa66'],
+          hills: ['#88905f', '#737a4d', '#a2a772'], marsh: ['#617b5b', '#4f6a52', '#7b9168'],
+          forest: ['#5f7445', '#4e6239', '#71864f'], mountains: ['#8b8779', '#706c60', '#a6a293'] };
+      const [base, dark, light] = palette[ground] ?? palette.grassland;
+      // Fill a hair past the diamond so neighbouring tiles overlap and no grid seam shows
+      ctx.beginPath();
+      ctx.moveTo(ox + 64, oy + 63.2);
+      ctx.lineTo(ox + 129.6, oy + 96);
+      ctx.lineTo(ox + 64, oy + 128.8);
+      ctx.lineTo(ox - 1.6, oy + 96);
+      ctx.closePath();
+      ctx.fillStyle = base;
+      ctx.fill();
+      const spot = (i: number) => {
+        const u = tileNoise(r, c, i) * 2 - 1;
+        const v = (tileNoise(r, c, i + 97) * 2 - 1) * (1 - Math.abs(u));
+        return [ox + 64 + u * 58, oy + 96 + v * 28];
+      };
+      for (let i = 0; i < 16; i++) {
+        const [x, y] = spot(i);
+        ctx.fillStyle = i % 3 === 0 ? light : dark;
+        ctx.fillRect(Math.round(x), Math.round(y), 1 + (i % 2), 1);
+      }
+      if (ground === 'grassland' && !winter) {
+        for (let i = 20; i < 24; i++) {
+          const [x, y] = spot(i);
+          ctx.fillStyle = dark;
+          ctx.fillRect(Math.round(x), Math.round(y) - 2, 1, 3);
+          ctx.fillRect(Math.round(x) + 2, Math.round(y) - 3, 1, 4);
+          ctx.fillRect(Math.round(x) - 2, Math.round(y) - 1, 1, 2);
+        }
+        if (season !== 'Autumn') {
+          const flowers = ['#f2d36b', '#e8899a', '#a9c8f0', '#f6f1e4'];
+          for (let i = 30; i < 33; i++) {
+            if (tileNoise(r, c, i + 500) < 0.45) continue;
+            const [x, y] = spot(i);
+            ctx.fillStyle = flowers[Math.floor(tileNoise(r, c, i + 900) * flowers.length)];
+            ctx.fillRect(Math.round(x), Math.round(y), 2, 2);
+          }
+        }
+      }
+      if (ground === 'hills') {
+        for (let i = 40; i < 42; i++) {
+          const [x, y] = spot(i);
+          ctx.fillStyle = 'rgba(60, 52, 30, 0.22)';
+          ctx.beginPath();
+          ctx.ellipse(x, y + 2, 13, 4.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(230, 220, 170, 0.28)';
+          ctx.beginPath();
+          ctx.ellipse(x - 2, y - 1, 9, 2.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      if (ground === 'marsh') {
+        for (let i = 50; i < 53; i++) {
+          const [x, y] = spot(i);
+          ctx.fillStyle = winter ? 'rgba(160, 190, 205, 0.7)' : 'rgba(64, 104, 112, 0.62)';
+          ctx.beginPath();
+          ctx.ellipse(x, y, 6 + tileNoise(r, c, i) * 6, 2.5 + tileNoise(r, c, i + 3) * 1.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        for (let i = 60; i < 66; i++) {
+          const [x, y] = spot(i);
+          const h = 4 + Math.round(tileNoise(r, c, i + 7) * 4);
+          ctx.fillStyle = winter ? '#8f9a86' : '#3f5a35';
+          ctx.fillRect(Math.round(x), Math.round(y) - h, 1, h);
+          ctx.fillStyle = '#7a5a36';
+          ctx.fillRect(Math.round(x), Math.round(y) - h, 1, 2);
+        }
+      }
+    };
+
     const landColors = new Map<number, { color: string; prior: string; changedAt: number }>();
     const animationPhase = new Map<string, { phase: string; since: number }>();
     const render = (now: number) => {
@@ -721,7 +812,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         const wood = ['#a89066', '#856844', '#695239'];
         const stone = ['#b7b1a0', '#8e8a7c', '#6e6c61'];
         const material = tier === 1 ? wood : stone;
-        const centerY = oy + 96;
+        // Stone tiers are nudged down so their base sits flush on the tile diamond's centre
+        const centerY = oy + 96 + (tier >= 2 ? 4 : 0);
         const polygon = (points: number[][], fill: string) => {
           ctx.beginPath();
           points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
@@ -867,6 +959,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         const alongC = bank(r, c - 1) + bank(r, c + 1);
         const alongR = bank(r - 1, c) + bank(r + 1, c);
         const spanC = alongC >= alongR;
+        // Stitch timber deck over the drawn water ('deck_b' runs upper-left to lower-right on screen)
+        if (drawStitchTile(ctx, ['bridges', spanC ? 'deck_b' : 'deck_a'], ox, oy)) return;
 
         ctx.save();
         // Bridge endpoints across the 2:1 isometric diamond
@@ -1069,58 +1163,29 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           // Draw base terrain tile
           const clearing = (tile.clearingTask?.progress ?? 0) >= 65;
           const terrain = clearing ? 'grassland' : tile.terrain;
-          const stitchGround = stitchTerrainArt(terrain, {
-            winter: w.season === 'Winter',
-            cleared: !!tile.clearingTask && (tile.clearingTask.progress ?? 0) >= 65,
-          });
+          // Flat ground stays drawn; Stitch trees and rock outcrops are stamped on top of it
+          const prop = stitchTerrainProp(tile.terrain, { resource: tile.resource, clearing });
+          // Forest and regrowing stumps use the regrowth stages; roads through forest keep only flank trees
+          const roadInForest = (tile.building?.type === 'road') && (tile.terrain === 'forest' || !!tile.forestStage);
+          const regrowth = !clearing && (tile.terrain === 'forest' || !!tile.forestStage) && isStitchReady('regrowth');
+          const stamped = (!!prop && isStitchReady('props')) || regrowth;
           if (terrain === 'river' || terrain === 'lake' || terrain === 'coast') {
             drawWater(ox, oy, r, c);
-          } else if (stitchGround && drawStitchTile(ctx, stitchGround, ox, oy)) {
-            if (terrain === 'hills') {
-              // Hills share the grass art, shaded and ridged so they still read as high ground
-              drawDiamond(ox, oy);
-              ctx.fillStyle = 'rgba(110, 84, 36, 0.3)';
-              ctx.fill();
-              const v = (r * 17 + c * 31) % 5;
-              ctx.fillStyle = 'rgba(70, 58, 30, 0.55)';
-              ctx.fillRect(ox + 41 + v, oy + 93, 34, 3);
-              ctx.fillRect(ox + 50 + v, oy + 99, 30, 3);
-              ctx.fillStyle = 'rgba(214, 200, 140, 0.55)';
-              ctx.fillRect(ox + 41 + v, oy + 90, 34, 2);
-              ctx.fillRect(ox + 50 + v, oy + 96, 30, 2);
-            }
-          } else if (terrain === 'forest' || terrain === 'mountains') {
+          } else if (!stamped && (terrain === 'forest' || terrain === 'mountains')) {
             const id = terrain === 'forest' ? (r % 4 === 0 ? 's22_forest_var2_silver_birch' : 's23_forest_var3_pine_cedar')
               : w.season === 'Winter' && c % 4 === 0 ? 's33_slope_var5_snow_moraine' : 'm37_highland_var3_edelweiss_crag';
             const art = imageCacheRef.current[id];
             if (art?.complete && art.naturalWidth) ctx.drawImage(art, ox, oy);
           } else {
-            const variation = (r * 17 + c * 31) % 5;
-            const winter = w.season === 'Winter';
-            const meadow = winter ? '#a5aa98' : w.season === 'Autumn' ? '#818457' : '#778d55';
-            drawDiamond(ox, oy);
-            ctx.fillStyle = { grassland: meadow, hills: '#818e61', marsh: '#6b7959' }[terrain];
-            ctx.fill();
-            ctx.fillStyle = '#353d2617';
-            for (let blade = 0; blade < 6; blade++) {
-              const xx = ((r * 19 + c * 13 + blade * 29) % 68) - 34;
-              const yy = ((r * 31 + c * 11 + blade * 17) % 22) - 11;
-              ctx.fillRect(ox + 64 + xx, oy + 96 + yy, 3 + (blade % 3), 2);
-            }
-            if (terrain === 'hills') {
-              ctx.fillStyle = '#697853';
-              ctx.fillRect(ox + 41 + variation, oy + 92, 34, 3);
-              ctx.fillRect(ox + 50 + variation, oy + 95, 38, 3);
-              ctx.fillStyle = '#a0a777';
-              ctx.fillRect(ox + 41 + variation, oy + 89, 34, 3);
-            }
-            if (terrain === 'marsh') {
-              ctx.fillStyle = '#465f53';
-              ctx.fillRect(ox + 38 + variation, oy + 91, 35, 5);
-              ctx.fillRect(ox + 49 + variation, oy + 96, 31, 5);
-              ctx.fillStyle = '#9a986c';
-              ctx.fillRect(ox + 40 + variation, oy + 86, 2, 8);
-              ctx.fillRect(ox + 76 + variation, oy + 94, 2, 8);
+            drawGround(ox, oy, r, c, terrain === 'forest' && regrowth ? 'forest' : terrain, w.season);
+            if (regrowth) {
+              // Stumps and saplings vanish under anything built on them; groves stay round a lumber camp
+              const builtOver = !!tile.building && (tile.forestStage ?? 3) <= 2;
+              if (!roadInForest && !builtOver) drawForestStage(ctx, tile, ox, oy);
+            } else if (stamped) {
+              drawStitchProp(ctx, prop!, ox, oy, {
+                plainRock: terrain === 'mountains' && !['stone', 'iron', 'gold'].includes(tile.resource ?? ''),
+              });
             }
           }
 
@@ -1396,6 +1461,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               ctx.fillRect(ox + 40, oy + 40, Math.round((48 * b.progress) / 100), 6);
             }
           }
+          // Roads cut through forest keep one or two edge trees standing beside them
+          if (roadInForest) drawRoadFlankTrees(ctx, tile, ox, oy);
 
           // Active Land Clearing Task visual stakes & % progress bar
           if (tile.clearingTask) {

@@ -1,6 +1,7 @@
 import { blocksTileEditing, findGridPath, NEIGHBOURS, tileMoveCost } from './pathfinding';
 import { BUILDINGS, STAGE_ORDER, TERRAIN_INFO, WALL_TIERS } from './constants';
 import { addEvent, getSettlementPeople, nextId } from './people';
+import { clearForBuilding } from './forest';
 import {
   BuildingInstance,
   BuildingType,
@@ -150,6 +151,9 @@ export function placeBuilding(
 
   tile.building = building;
   tile.clearingTask = null;
+  // Cottages and huts clear stumps or trees into timber; other buildings just stop regrowth
+  const timber = clearForBuilding(tile, type);
+  if (timber) clan.stockpile.wood += timber;
   tile.ownerClanId = clanId;
   tile.settlementId = nearest.id;
   updateTerritory(world);

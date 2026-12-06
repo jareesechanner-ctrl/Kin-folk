@@ -240,7 +240,7 @@ export function foundClanAt(
   rng: SeededRNG
 ): Clan | null {
   const tile = world.grid[r]?.[c];
-  if (!tile || !TERRAIN_INFO[tile.terrain].buildable || tile.building) return null;
+  if (!tile || !TERRAIN_INFO[tile.terrain].passable || tile.building || tile.ownerClanId) return null;
 
   const clanId = nextId(world, 'clan');
   const setId = nextId(world, 'set');
@@ -321,22 +321,12 @@ export function foundClanAt(
     const nt = world.grid[nr]?.[nc];
     if (!nt || nt.building || !TERRAIN_INFO[nt.terrain].buildable) continue;
     if (!placedHouse) {
-      placeBuilding(world, nr, nc, 'house', clanId, { instant: true, free: true });
-      placedHouse = true;
+      placedHouse = !!placeBuilding(world, nr, nc, 'house', clanId, { instant: true, free: true });
     } else if (!placedProd) {
-      if (nt.terrain === 'coast' || nt.terrain === 'river') {
-        placeBuilding(world, nr, nc, 'docks', clanId, { instant: true, free: true });
-        placedProd = true;
-      } else if (nt.terrain === 'grassland' || nt.terrain === 'hills' || nt.terrain === 'marsh') {
-        placeBuilding(world, nr, nc, 'farm', clanId, { instant: true, free: true });
-        placedProd = true;
-      } else if (nt.terrain === 'forest') {
-        placeBuilding(world, nr, nc, 'lumber_camp', clanId, { instant: true, free: true });
-        placedProd = true;
-      } else if (nt.terrain === 'mountains') {
-        placeBuilding(world, nr, nc, 'mine', clanId, { instant: true, free: true });
-        placedProd = true;
-      }
+      const choices = { coast: 'docks', river: null, lake: null, grassland: 'farm',
+        hills: 'farm', marsh: 'lumber_camp', forest: 'lumber_camp', mountains: 'mine' } as const;
+      const type = choices[nt.terrain];
+      if (type) placedProd = !!placeBuilding(world, nr, nc, type, clanId, { instant: true, free: true });
     }
   }
 

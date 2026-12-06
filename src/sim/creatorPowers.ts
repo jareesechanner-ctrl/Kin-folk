@@ -1,3 +1,4 @@
+import { blocksTileEditing } from './pathfinding';
 import { TERRAIN_INFO } from './constants';
 import {
   adjustRelationReason,
@@ -26,7 +27,7 @@ export function shapeTileTerrain(
   rng: SeededRNG
 ): boolean {
   const tile = world.grid[r]?.[c];
-  if (!tile) return false;
+  if (!tile || tile.building || tile.clearingTask) return false;
 
   let nextTerrain: TerrainType = tile.terrain;
   if (action === 'raise_land') {
@@ -53,14 +54,18 @@ export function shapeTileTerrain(
   } else if (action === 'place_water') {
     if (!tile.building) {
       nextTerrain = 'river';
-      tile.resource = 'food';
-      tile.resourceAmount = 70;
     }
   }
 
+  if (nextTerrain === tile.terrain) return false;
+  if ((nextTerrain === 'mountains' || nextTerrain === 'river') && blocksTileEditing(world, r, c)) return false;
+  if (nextTerrain === 'river') {
+    tile.resource = 'food';
+    tile.resourceAmount = 70;
+  }
   tile.terrain = nextTerrain;
   tile.elevation = TERRAIN_INFO[nextTerrain].elevation;
-  tile.visualTileId = rng.pick(TERRAIN_INFO[nextTerrain].tileVariants);
+  tile.visualTileId = nextTerrain === 'river' ? 'd11_canal_straight' : rng.pick(TERRAIN_INFO[nextTerrain].tileVariants);
   return true;
 }
 

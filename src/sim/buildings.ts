@@ -1,3 +1,4 @@
+import { blocksTileEditing, findGridPath, NEIGHBOURS, tileMoveCost } from './pathfinding';
 import { BUILDINGS, STAGE_ORDER, TERRAIN_INFO, WALL_TIERS } from './constants';
 import { addEvent, getSettlementPeople, nextId } from './people';
 import {
@@ -41,6 +42,22 @@ export function canPlaceBuilding(
   const tInfo = TERRAIN_INFO[tile.terrain];
   if (!tInfo.buildable) return { ok: false, reason: `Cannot build on ${tInfo.label}` };
   if (tile.building) return { ok: false, reason: 'Tile already occupied by a building' };
+
+  const nearby = NEIGHBOURS.map(([dr, dc]) => world.grid[r + dr]?.[c + dc]);
+  if (tile.ownerClanId && tile.ownerClanId !== clanId) return { ok: false, reason: 'Another clan owns this tile' };
+  if (tile.clearingTask) return { ok: false, reason: 'Land clearing is still underway' };
+  if ((tile.terrain === 'river' && type !== 'bridge') ||
+      (tile.terrain === 'mountains' && type !== 'mine' && type !== 'quarry')) {
+    return { ok: false, reason: 'This building needs accessible land' };
+  }
+  if (type === 'docks' && tile.terrain !== 'coast' && !nearby.some(t => t?.terrain === 'lake')) {
+    return { ok: false, reason: 'Docks require coast or land beside a lake' };
+  }
+  if (type === 'wall' || type === 'gatehouse' || type === 'watchtower') {
+    if (tile.ownerClanId !== clanId || nearby.every(t => t?.ownerClanId === clanId)) {
+      return { ok: false, reason: 'Build this on the clan’s border' };
+    }
+  }
 
   const spec = BUILDINGS[type];
   if (spec.allowedTerrains && !spec.allowedTerrains.includes(tile.terrain)) {
@@ -90,7 +107,7 @@ export function placeBuilding(
 ): BuildingInstance | null {
   const tile = world.grid[r]?.[c];
   const clan = world.clans[clanId];
-  if (!tile || !clan || tile.building) return null;
+  if (!tile || !clan || !canPlaceBuilding(world, r, c, type, clanId, !!opts?.free).ok) return null;
 
   if (!opts?.free) {
     if (!canAffordBuilding(clan, type)) return null;
@@ -111,7 +128,8 @@ export function placeBuilding(
 
   const isInstant = !!opts?.instant;
   const spec = BUILDINGS[type];
-  const wallSpec = type === 'wall' ? WALL_TIERS[1] : null;
+  const defensive = type === 'wall' || type === 'gatehouse' || type === 'watchtower';
+  const wallSpec = defensive ? WALL_TIERS[1] : null;
   const maxHp = wallSpec ? wallSpec.maxHp : 100 + spec.defense * 4;
   const building: BuildingInstance = {
     id: nextId(world, 'bld'),
@@ -124,7 +142,7 @@ export function placeBuilding(
     stage: isInstant ? 'complete' : 'foundation',
     hp: maxHp,
     maxHp,
-    wallTier: type === 'wall' ? 1 : undefined,
+    wallTier: defensive ? 1 : undefined,
     breached: false,
     builtYear: world.year,
     builtSeason: world.season,
@@ -146,13 +164,11 @@ export function canUpgradeWall(
 ): { ok: boolean; nextTier?: 2 | 3; reason?: string } {
   const tile = world.grid[r]?.[c];
   const b = tile?.building;
-  if (!b || b.type !== 'wall') return { ok: false, reason: 'No wall on this tile' };
-  if (b.stage !== 'complete') return { ok: false, reason: 'Finish building palisade first' };
+  if (!b || !['wall', 'gatehouse', 'watchtower'].includes(b.type)) return { ok: false, reason: 'No wall on this tile' };
+  if (b.stage !== 'complete') return { ok: false, reason: 'Finish construction first' };
   const currTier = b.wallTier || 1;
-  if (b.breached) {
-    return { ok: true, nextTier: currTier === 1 ? 2 : currTier === 2 ? 3 : undefined };
-  }
-  if (currTier >= 3) return { ok: false, reason: 'Gatehouse Keep is maximum fortification tier' };
+  if (b.hp < b.maxHp || b.breached) return { ok: false, reason: 'Builders must finish repairs before upgrading' };
+  if (currTier >= (b.type === 'wall' ? 3 : 2)) return { ok: false, reason: 'Maximum fortification tier' };
   const nextTier = (currTier + 1) as 2 | 3;
   if (!free) {
     const clan = world.clans[b.clanId];
@@ -176,29 +192,12 @@ export function upgradeWall(
 ): { ok: boolean; label?: string; reason?: string } {
   const tile = world.grid[r]?.[c];
   const b = tile?.building;
-  if (!b || b.type !== 'wall') return { ok: false, reason: 'No wall here' };
+  if (!b || !['wall', 'gatehouse', 'watchtower'].includes(b.type)) return { ok: false, reason: 'No wall here' };
   const clan = world.clans[b.clanId];
   if (!clan) return { ok: false, reason: 'Clan not found' };
 
-  if (b.breached && !free) {
-    if (clan.stockpile.wood < 6) {
-      return { ok: false, reason: 'Need 6 wood to repair breach' };
-    }
-    clan.stockpile.wood -= 6;
-    b.breached = false;
-    b.hp = b.maxHp;
-    return { ok: true, label: 'Repaired breached wall' };
-  }
-
   const check = canUpgradeWall(world, r, c, free);
-  if (!check.ok || !check.nextTier) {
-    if (b.breached) {
-      b.breached = false;
-      b.hp = b.maxHp;
-      return { ok: true, label: 'Repaired breached wall' };
-    }
-    return { ok: false, reason: check.reason };
-  }
+  if (!check.ok || !check.nextTier) return { ok: false, reason: check.reason };
 
   const nextSpec = WALL_TIERS[check.nextTier];
   if (!free) {
@@ -211,15 +210,16 @@ export function upgradeWall(
   b.maxHp = nextSpec.maxHp;
   b.hp = nextSpec.maxHp;
   b.breached = false;
+  const label = b.type === 'wall' ? nextSpec.name : 'Stone ' + BUILDINGS[b.type].label;
   addEvent(world, {
     category: 'clan',
-    title: `${clan.name} upgrades border ${nextSpec.name}`,
-    description: `${clan.name} reinforced its border fortification into a ${nextSpec.name} at (${r}, ${c}).`,
+    title: `${clan.name} upgrades border ${label}`,
+    description: `${clan.name} reinforced its border fortification into a ${label} at (${r}, ${c}).`,
     clanId: clan.id,
     r,
     c,
   });
-  return { ok: true, label: nextSpec.name };
+  return { ok: true, label };
 }
 
 export function issueClearLandTask(
@@ -227,7 +227,7 @@ export function issueClearLandTask(
   r: number,
   c: number,
   clanId?: string
-): { ok: boolean; instant?: boolean; reason?: string } {
+): { ok: boolean; reason?: string } {
   const tile = world.grid[r]?.[c];
   if (!tile) return { ok: false, reason: 'Out of bounds' };
   if (tile.terrain !== 'forest' && tile.terrain !== 'marsh') {
@@ -250,30 +250,31 @@ export function issueClearLandTask(
     }
   }
 
-  if (!assignedClanId) {
-    // Unclaimed wilderness: clear immediately for the Creator
-    const oldTerrain = tile.terrain;
-    tile.terrain = 'grassland';
-    tile.elevation = TERRAIN_INFO.grassland.elevation;
-    tile.visualTileId = TERRAIN_INFO.grassland.tileVariants[0];
-    tile.resource = 'food';
-    tile.resourceAmount = 70;
-    addEvent(world, {
-      category: 'creator',
-      title: `Cleared ${oldTerrain} at (${r}, ${c})`,
-      description: `Wild ${oldTerrain} was cleared into fertile grassland.`,
-      r,
-      c,
-    });
-    return { ok: true, instant: true };
+  const clan = assignedClanId ? world.clans[assignedClanId] : undefined;
+  if (!clan?.alive || (tile.ownerClanId && tile.ownerClanId !== clan.id)) {
+    return { ok: false, reason: 'Choose land near a living clan that can work it' };
+  }
+  const settlements = Object.values(world.settlements).filter(s => s.clanId === clan.id);
+  const reachable = NEIGHBOURS.some(([dr, dc]) => {
+    const site = world.grid[r + dr]?.[c + dc];
+    return site && (!site.ownerClanId || site.ownerClanId === clan.id) &&
+      Number.isFinite(tileMoveCost(world, site.r, site.c, { moverClanId: clan.id })) &&
+      settlements.some(s => Math.hypot(s.centerR - r, s.centerC - c) <= 6.5 &&
+        ((s.centerR === site.r && s.centerC === site.c) ||
+          findGridPath(world, s.centerR, s.centerC, site.r, site.c, { moverClanId: clan.id }).length > 0));
+  });
+  if (!reachable) return { ok: false, reason: 'Workers need a reachable adjacent land tile' };
+  if (tile.terrain === 'marsh') {
+    if (clan.stockpile.wood < 8) return { ok: false, reason: 'Drainage requires 8 wood' };
+    clan.stockpile.wood -= 8;
   }
 
   tile.clearingTask = {
-    clanId: assignedClanId,
-    progress: 8,
+    clanId: clan.id,
+    progress: 0,
     targetTerrain: 'grassland',
   };
-  return { ok: true, instant: false };
+  return { ok: true };
 }
 
 export function updateSettlementStages(world: WorldState) {
@@ -324,6 +325,9 @@ export function updateTerritory(world: WorldState) {
       if (tile.building && world.clans[tile.building.clanId]?.alive) {
         tile.ownerClanId = tile.building.clanId;
         tile.settlementId = tile.building.settlementId;
+      } else if (tile.claimSettlementId && world.clans[world.settlements[tile.claimSettlementId]?.clanId]?.alive) {
+        tile.ownerClanId = world.settlements[tile.claimSettlementId].clanId;
+        tile.settlementId = tile.claimSettlementId;
       } else {
         tile.ownerClanId = null;
         tile.settlementId = null;
@@ -363,6 +367,7 @@ export function updateTerritory(world: WorldState) {
       }
     }
   }
+  updateRealmShares(world);
 }
 
 export function hasTouchingBorder(world: WorldState, clanA: string, clanB: string): boolean {
@@ -386,4 +391,23 @@ export function hasTouchingBorder(world: WorldState, clanA: string, clanB: strin
     }
   }
   return false;
+}
+
+export function updateRealmShares(world: WorldState) {
+  let total = 0;
+  const counts: Record<string, number> = {};
+  for (const row of world.grid) for (const tile of row) {
+    const owner = tile.ownerClanId;
+    if (!owner || !world.clans[owner]?.alive || tile.terrain === 'lake' || tile.terrain === 'river') continue;
+    counts[owner] = (counts[owner] ?? 0) + 1;
+    total++;
+  }
+  for (const clan of Object.values(world.clans)) {
+    clan.realmShare = total ? (counts[clan.id] ?? 0) * 100 / total : 0;
+  }
+}
+
+export function canCloseFortification(world: WorldState, building: BuildingInstance) {
+  return building.type !== 'wall' && building.type !== 'gatehouse' ||
+    !blocksTileEditing(world, building.r, building.c);
 }

@@ -255,7 +255,7 @@ export const ChronicleModal: React.FC<ChronicleModalProps> = ({
                         : 'bg-white text-stone-800 border-stone-200 hover:border-stone-400'
                     }`}
                   >
-                    <ClanEmblem emblem={c.emblem} color={c.color} size={12} />
+                    <ClanEmblem emblems={c.unionEmblems} emblem={c.emblem} color={c.color} size={12} />
                     <span>{c.name}</span>
                     {!c.alive && <span className="text-[10px] opacity-70">(Merged/Fallen)</span>}
                   </button>

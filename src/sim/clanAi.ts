@@ -288,11 +288,11 @@ export function evaluateClanAi(world: WorldState, clan: Clan, rng: SeededRNG) {
     });
   }
 
-  if (t.ambition >= 65 && Object.values(world.clans).filter((c) => c.alive).length > 1) {
+  if (t.ambition > 60 && Object.values(world.clans).filter((c) => c.alive).length > 1) {
     goals.push({
-      goal: t.aggression >= 55 ? 'Unite the realm by conquest' : 'Unite the realm by diplomacy & union',
+      goal: t.aggression >= 55 ? 'Unite the Realm by conquest' : 'Unite the Realm by dynastic union',
       reason: `High Ambition (${t.ambition}) drives ${clan.name} toward realm hegemony`,
-      priority: 69,
+      priority: 100,
       category: t.aggression >= 55 ? 'war' : 'diplomacy',
     });
   }
@@ -403,10 +403,8 @@ export function executeSelfBuild(
     if (!other.alive || other.id === clan.id) return false;
     const rel = getRelation(world, clan.id, other.id);
     return (
-      hasTouchingBorder(world, clan.id, other.id) ||
-      distanceBetweenClans(world, clan.id, other.id) <= 10 ||
-      rel.state === 'tense' ||
-      rel.state === 'rival' ||
+      ((hasTouchingBorder(world, clan.id, other.id) || distanceBetweenClans(world, clan.id, other.id) <= 10) &&
+        (rel.state === 'tense' || rel.state === 'rival' || rel.opinion < -10)) ||
       rel.state === 'war' ||
       rel.state === 'blood_feud'
     );
@@ -416,7 +414,7 @@ export function executeSelfBuild(
     for (let r = 0; r < world.gridSize; r++) {
       for (let c = 0; c < world.gridSize; c++) {
         const b = world.grid[r][c].building;
-        if (b && b.clanId === clan.id && b.type === 'wall' && b.stage === 'complete') {
+        if (b && b.clanId === clan.id && ['wall', 'watchtower', 'gatehouse'].includes(b.type) && b.stage === 'complete') {
           const check = canUpgradeWall(world, r, c, false);
           if (check.ok && (b.breached || rng.chance(0.45))) {
             upgradeWall(world, r, c, false);
@@ -440,8 +438,10 @@ export function executeSelfBuild(
   if (!counts.mine && (clan.culture.wayOfLife === 'Miners' || clan.culture.wayOfLife === 'Smiths' || pop >= 12)) {
     desiredQueue.push('mine');
   }
-  if (hasTenseNeighbor && (counts.wall || 0) < 2 && stageOrd >= 1) {
-    desiredQueue.push('wall');
+  const wantsDefences = hasTenseNeighbor || t.aggression >= 60 || t.openness <= 38;
+  if (wantsDefences && stageOrd >= 1) {
+    if (!counts.gatehouse) desiredQueue.push('gatehouse');
+    if ((counts.wall || 0) < 2) desiredQueue.push('wall');
   }
   if (stageOrd >= 1) {
     if (!counts.smithy) desiredQueue.push('smithy');
@@ -455,7 +455,7 @@ export function executeSelfBuild(
     if ((counts.wall || 0) < 3 && (hasTenseNeighbor || t.openness < 45 || t.aggression >= 55)) {
       desiredQueue.push('wall');
     }
-    if ((counts.watchtower || 0) < (hasTenseNeighbor ? 2 : 1)) desiredQueue.push('watchtower');
+    if (wantsDefences && (counts.watchtower || 0) < (hasTenseNeighbor ? 2 : 1)) desiredQueue.push('watchtower');
     if (!counts.docks) desiredQueue.push('docks');
     if (!counts.workshop) desiredQueue.push('workshop');
   }
@@ -491,7 +491,7 @@ function findBuildSpot(
     for (let dc = -4; dc <= 4; dc++) {
       const r = settlement.centerR + dr;
       const c = settlement.centerC + dc;
-      const res = canPlaceBuilding(world, r, c, type, clanId, preferBorder && (type === 'wall' || type === 'watchtower'));
+      const res = canPlaceBuilding(world, r, c, type, clanId, preferBorder && (type === 'wall' || type === 'watchtower' || type === 'gatehouse'));
       if (!res.ok) continue;
       const tile = world.grid[r][c];
       let score = 10 - Math.hypot(dr, dc);
@@ -500,7 +500,7 @@ function findBuildSpot(
       if (type === 'mine' && (tile.terrain === 'mountains' || tile.resource === 'iron' || tile.resource === 'gold')) score += 8;
       if (type === 'docks' && tile.terrain === 'coast') score += 8;
       if (type === 'road' && tile.terrain === 'river') score += 9;
-      if ((type === 'wall' || type === 'watchtower') && rivalCenters.length > 0) {
+      if ((type === 'wall' || type === 'watchtower' || type === 'gatehouse') && rivalCenters.length > 0) {
         const minRivalD = Math.min(...rivalCenters.map((rc) => Math.hypot(rc.r - r, rc.c - c)));
         // Place walls/watchtowers along outer perimeter facing nearest rival
         const distFromHome = Math.hypot(dr, dc);
@@ -528,7 +528,7 @@ function tryFoundOutpost(
   for (let r = 2; r < world.gridSize - 2; r++) {
     for (let c = 2; c < world.gridSize - 2; c++) {
       const tile = world.grid[r][c];
-      if (tile.ownerClanId || tile.building || !TERRAIN_INFO[tile.terrain].buildable) continue;
+      if (tile.ownerClanId || tile.building || !TERRAIN_INFO[tile.terrain].passable) continue;
       const dist = Math.hypot(r - capital.centerR, c - capital.centerC);
       if (dist < 4.5 || dist > 9.5) continue;
       const score =

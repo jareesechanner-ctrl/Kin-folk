@@ -138,7 +138,7 @@ export const PersonProfileModal: React.FC<PersonProfileModalProps> = ({
                     }}
                     className="inline-flex items-center gap-1.5 font-medium text-stone-800 hover:text-amber-800 hover:underline"
                   >
-                    <ClanEmblem emblem={clan.emblem} color={clan.color} size={12} />
+                    <ClanEmblem emblems={clan.unionEmblems} emblem={clan.emblem} color={clan.color} size={12} />
                     <span>Clan {clan.name}</span>
                   </button>
                 )}

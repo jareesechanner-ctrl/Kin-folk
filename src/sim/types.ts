@@ -90,6 +90,8 @@ export type BuildingType =
   | 'barracks'
   | 'watchtower'
   | 'wall'
+  | 'gatehouse'
+  | 'bridge'
   | 'docks'
   | 'road'
   | 'tavern'
@@ -127,6 +129,7 @@ export interface TileData {
   resourceAmount: number; // 0..100 richness
   ownerClanId: string | null;
   settlementId: string | null;
+  claimSettlementId?: string;
   building: BuildingInstance | null;
   clearingTask?: {
     clanId: string;
@@ -212,9 +215,13 @@ export interface Person {
     targetR: number;
     targetC: number;
     stepProgress: number;
+    edgeProgress?: number;
     path?: { r: number; c: number }[];
     pathGoal?: string;
   };
+  retreatTo?: { r: number; c: number };
+  tradeTrip?: { r: number; c: number; partnerClanId: string; originClanId: string };
+  displacedFromClanId?: string;
   alive: boolean;
   deathInfo?: {
     year: number;
@@ -278,6 +285,9 @@ export interface Clan {
   name: string;
   color: string;
   emblem: EmblemId;
+  founderName?: string;
+  unionEmblems?: { emblem: EmblemId; color: string }[];
+  realmShare?: number;
   homeTerrain: TerrainType;
   temperament: Temperament;
   culture: Culture;
@@ -372,8 +382,21 @@ export interface ArmyGroup {
   state: 'marching' | 'fighting' | 'returning';
   battlePhase?: BattlePhase;
   breachedWall?: boolean;
+  riverCrossingDays?: number;
+  siegeApproach?: { r: number; c: number };
+  edgeProgress?: number;
   routing?: boolean;
   watchtowerHits?: WatchtowerVolley[];
+  siegeWall?: { r: number; c: number };
+  engagementStarted?: number;
+  battleLog?: { day: number; text: string }[];
+  damagedFolk?: string[];
+  towerCasualtyIds?: string[];
+  volleyHits?: { side: 'attacker' | 'defender'; personId: string }[];
+  brokenDefences?: string[];
+  breachTile?: { r: number; c: number; day: number };
+  battleAid?: number;
+  battleStormDays?: number;
   clashTimer: number;
   maxClashDays?: number;
   path?: { r: number; c: number }[];
@@ -387,6 +410,11 @@ export interface BattleModifier {
 }
 
 export interface BattleReport {
+  armyId?: string;
+  wounded?: { id: string; name: string; role: string }[];
+  buildingsLost?: string[];
+  brave?: string[];
+  landTilesChanged?: number;
   id: string;
   name: string;
   year: number;
@@ -450,7 +478,8 @@ export type MapOverlayMode =
   | 'relations'
   | 'resources'
   | 'happiness'
-  | 'military';
+  | 'military'
+  | 'movement';
 
 export type CreatorToolMode =
   | { kind: 'inspect' }
@@ -503,11 +532,15 @@ export interface WorldState {
   realmUnified?: {
     winnerClanId: string;
     winnerClanName: string;
-    method: 'conquest' | 'marriage';
+    method: 'conquest' | 'marriage' | 'both' | 'survival';
+    yearsTaken?: number;
+    milestones?: string[];
+    founders?: string[];
     year: number;
     season: Season;
     summary: string;
   } | null;
+  realmHistory?: { kind: 'conquest' | 'marriage'; clanId: string; title: string }[];
   lastCompletedBattleId?: string | null;
   nextIdCounter: number;
 }

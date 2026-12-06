@@ -1,4 +1,4 @@
-import { WorldState } from './types';
+import { TileData, WorldState } from './types';
 
 export interface GridPoint {
   r: number;
@@ -7,123 +7,85 @@ export interface GridPoint {
 
 export interface PathOptions {
   moverClanId?: string;
-  allowWater?: boolean;
-  ignoreEnemyWalls?: boolean;
-  /** If true, returns partial path to nearest reachable tile instead of walking through blocked barriers */
-  respectBarriers?: boolean;
+  boat?: boolean;
+  mounted?: boolean;
 }
 
-const DIRS: [number, number, number][] = [
-  [-1, 0, 1.0],
-  [1, 0, 1.0],
-  [0, -1, 1.0],
-  [0, 1, 1.0],
-  [-1, -1, 1.414],
-  [-1, 1, 1.414],
-  [1, -1, 1.414],
-  [1, 1, 1.414],
-];
-
-export function isTileRiverCrossable(world: WorldState, r: number, c: number): boolean {
-  const tile = world.grid[r]?.[c];
-  if (!tile) return false;
-  if (tile.terrain !== 'river') return true;
-  if (tile.visualTileId === 'c07_river_ford_stone') return true;
-  if (tile.building && (tile.building.type === 'road' || tile.building.type === 'docks')) {
-    return true;
-  }
-  return false;
+interface PathCache {
+  path?: GridPoint[];
+  pathGoal?: string;
+  edgeProgress?: number;
 }
 
-export function isEnemyIntactWall(
-  world: WorldState,
-  r: number,
-  c: number,
-  moverClanId?: string
-): boolean {
-  const tile = world.grid[r]?.[c];
-  if (!tile?.building) return false;
+export const NEIGHBOURS = [[-1, 0], [1, 0], [0, -1], [0, 1]] as const;
+
+export function isBridge(tile: TileData): boolean {
   const b = tile.building;
-  if (b.type !== 'wall' || b.stage !== 'complete' || b.breached) return false;
-  if (!moverClanId) return false;
-  return b.clanId !== moverClanId;
+  return tile.terrain === 'river' && b?.stage === 'complete' &&
+    (b.type === 'bridge' || b.type === 'road');
 }
 
-export function tileMoveCost(
-  world: WorldState,
-  r: number,
-  c: number,
-  opts: PathOptions = {},
-  isGoal = false
-): number {
-  const tile = world.grid[r]?.[c];
-  if (!tile) return Infinity;
+export function isDeepWater(tile: TileData): boolean {
+  return tile.terrain === 'lake' ||
+    (tile.terrain === 'river' && !isBridge(tile) && tile.visualTileId !== 'c07_river_ford_stone');
+}
 
-  // Intact enemy walls & gatehouses block movement until breached
-  if (!opts.ignoreEnemyWalls && isEnemyIntactWall(world, r, c, opts.moverClanId)) {
+export function blocksTileEditing(world: WorldState, r: number, c: number): boolean {
+  const here = (pos: GridPoint) => Math.round(pos.r) === r && Math.round(pos.c) === c;
+  return world.armies.some(here) || Object.values(world.people).some(p => p.alive && here(p.pos));
+}
+
+export function isEnemyIntactWall(tile: TileData, clanId?: string): boolean {
+  const b = tile.building;
+  return !!b && (b.type === 'wall' || b.type === 'gatehouse') &&
+    b.stage === 'complete' && !b.breached && b.clanId !== clanId;
+}
+
+export function tileMoveCost(world: WorldState, r: number, c: number, opts: PathOptions = {}): number {
+  const tile = world.grid[r]?.[c];
+  if (!tile || tile.terrain === 'mountains') return Infinity;
+  const b = tile.building?.stage === 'complete' ? tile.building : null;
+  if (b && !b.breached && (b.type === 'wall' || (b.type === 'gatehouse' && b.clanId !== opts.moverClanId))) {
     return Infinity;
   }
-
-  // Friendly roads, bridges, docks, and gates speed movement
-  if (tile.building?.type === 'road') return 0.42;
-  if (tile.building?.type === 'docks') return 0.78;
-  if (tile.building?.type === 'wall') {
-    // Friendly gate/wall passable to own clan
-    return tile.building.breached ? 1.4 : 0.9;
-  }
-
-  switch (tile.terrain) {
-    case 'grassland':
-      return 1.0;
-    case 'coast':
-      return 1.25;
-    case 'forest':
-      return 1.4;
-    case 'hills':
-      return 1.5;
-    case 'marsh':
-      return 2.05;
-    case 'mountains':
-      // Impassable crags unless a Cobble Road mountain pass exists (or entering own edge mine/quarry)
-      if (isGoal && tile.building && (!opts.moverClanId || tile.building.clanId === opts.moverClanId)) {
-        return 2.2;
-      }
-      return Infinity;
-    case 'river':
-      // Rivers block movement except at stone fords, docks, or road bridges
-      if (tile.visualTileId === 'c07_river_ford_stone') return 1.35;
-      return opts.allowWater ? 2.6 : Infinity;
-    case 'lake':
-      return opts.allowWater ? 2.5 : Infinity;
-    default:
-      return 1.2;
-  }
+  if (isBridge(tile)) return 1;
+  if (isDeepWater(tile)) return opts.boat ? 2 : Infinity;
+  if (tile.terrain === 'river') return 3;
+  if (b?.type === 'road') return 0.5;
+  if (b?.type === 'farm') return 1;
+  if (tile.terrain === 'forest') return opts.mounted ? 3 : 2;
+  if (tile.terrain === 'hills') return 3;
+  if (tile.terrain === 'marsh') return 4;
+  return 1;
 }
 
-/**
- * 2D A* pathfinding across the isometric tile grid (r, c).
- * Enforces rivers (require bridge/ford/docks), mountains (require road pass), and intact enemy walls.
- */
+function edgeCost(world: WorldState, from: GridPoint, to: GridPoint, opts: PathOptions): number {
+  const origin = world.grid[from.r][from.c];
+  const target = world.grid[to.r][to.c];
+  if (isDeepWater(origin) !== isDeepWater(target)) {
+    const shore = isDeepWater(origin) ? target : origin;
+    const dock = shore.building;
+    if (!opts.boat || dock?.type !== 'docks' || dock.stage !== 'complete') return Infinity;
+  }
+  return tileMoveCost(world, to.r, to.c, opts);
+}
+
 export function findGridPath(
   world: WorldState,
   startR: number,
   startC: number,
   goalR: number,
   goalC: number,
-  optsOrAllowWater: boolean | PathOptions = false
+  opts: PathOptions = {},
+  siegePlanning = false
 ): GridPoint[] {
-  const opts: PathOptions =
-    typeof optsOrAllowWater === 'boolean'
-      ? { allowWater: optsOrAllowWater, respectBarriers: true }
-      : { respectBarriers: true, ...optsOrAllowWater };
-
   const n = world.gridSize;
   const sr = Math.max(0, Math.min(n - 1, Math.round(startR)));
   const sc = Math.max(0, Math.min(n - 1, Math.round(startC)));
   const gr = Math.max(0, Math.min(n - 1, Math.round(goalR)));
   const gc = Math.max(0, Math.min(n - 1, Math.round(goalC)));
 
-  if (sr === gr && sc === gc) return [{ r: gr, c: gc }];
+  if (sr === gr && sc === gc) return [];
 
   const total = n * n;
   const gScore = new Float64Array(total).fill(Infinity);
@@ -136,13 +98,10 @@ export function findGridPath(
   const goalIdx = gr * n + gc;
 
   gScore[startIdx] = 0;
-  fScore[startIdx] = Math.hypot(gr - sr, gc - sc) * 0.42;
+  fScore[startIdx] = Math.hypot(gr - sr, gc - sc) * 0.5;
 
   const open: number[] = [startIdx];
   inOpen[startIdx] = 1;
-
-  let closestIdx = startIdx;
-  let closestDist = Math.hypot(gr - sr, gc - sc);
 
   const reconstruct = (endIdx: number): GridPoint[] => {
     const path: GridPoint[] = [];
@@ -178,34 +137,22 @@ export function findGridPath(
     const cr = Math.floor(curr / n);
     const cc = curr % n;
 
-    const dGoal = Math.hypot(gr - cr, gc - cc);
-    if (dGoal < closestDist) {
-      closestDist = dGoal;
-      closestIdx = curr;
-    }
-
-    for (const [dr, dc, distMult] of DIRS) {
+    for (const [dr, dc] of NEIGHBOURS) {
       const nr = cr + dr;
       const nc = cc + dc;
-      if (nr < 0 || nr >= n || nc < 0 || nc >= n) continue;
+      const tile = world.grid[nr]?.[nc];
+      if (!tile) continue;
       const nIdx = nr * n + nc;
       if (closed[nIdx]) continue;
-
-      const stepCost = tileMoveCost(world, nr, nc, opts, nIdx === goalIdx);
+      let stepCost = edgeCost(world, { r: cr, c: cc }, tile, opts);
+      if (siegePlanning && isEnemyIntactWall(tile, opts.moverClanId)) stepCost = 20;
       if (!Number.isFinite(stepCost)) continue;
 
-      // Prevent diagonal corner-cutting across impassable rivers, mountains, lakes, or enemy walls
-      if (dr !== 0 && dc !== 0) {
-        const adj1 = tileMoveCost(world, cr + dr, cc, opts, false);
-        const adj2 = tileMoveCost(world, cr, cc + dc, opts, false);
-        if (!Number.isFinite(adj1) || !Number.isFinite(adj2)) continue;
-      }
-
-      const tentativeG = gScore[curr] + stepCost * distMult;
+      const tentativeG = gScore[curr] + stepCost;
       if (tentativeG < gScore[nIdx]) {
         cameFrom[nIdx] = curr;
         gScore[nIdx] = tentativeG;
-        fScore[nIdx] = tentativeG + Math.hypot(gr - nr, gc - nc) * 0.42;
+        fScore[nIdx] = tentativeG + Math.hypot(gr - nr, gc - nc) * 0.5;
         if (!inOpen[nIdx]) {
           open.push(nIdx);
           inOpen[nIdx] = 1;
@@ -214,80 +161,43 @@ export function findGridPath(
     }
   }
 
-  // If goal itself is blocked (e.g. surrounded by enemy walls or across an unbridged river),
-  // return partial path up to the closest reachable tile instead of walking through barriers.
-  if (opts.respectBarriers !== false) {
-    return reconstruct(closestIdx);
-  }
-  return [{ r: gr, c: gc }];
+  return [];
 }
 
-/**
- * Advances a 2D (r, c) position along the A* path toward (goalR, goalC).
- * Returns { arrived, blockedByWall } so armies halt at intact enemy walls to siege them.
- */
 export function stepAlongGridPath(
   world: WorldState,
-  pos: { r: number; c: number },
+  pos: GridPoint,
   goalR: number,
   goalC: number,
   speed: number,
-  cache?: { path?: GridPoint[]; pathGoal?: string },
+  cache: PathCache,
   opts: PathOptions = {}
-): { arrived: boolean; blocked: boolean } {
-  const goalKey = `${Math.round(goalR)},${Math.round(goalC)},${opts.moverClanId || ''}`;
-  if (
-    cache &&
-    (!cache.path || cache.path.length === 0 || cache.pathGoal !== goalKey)
-  ) {
+): { arrived: boolean; blocked: boolean; entered?: TileData } {
+  pos.r = Math.round(pos.r);
+  pos.c = Math.round(pos.c);
+  const goalKey = [goalR, goalC, opts.moverClanId, opts.boat, opts.mounted].join(':');
+  const next = cache.path?.[0];
+  const valid = (point: GridPoint) =>
+    Math.abs(pos.r - point.r) + Math.abs(pos.c - point.c) === 1 &&
+    !!world.grid[point.r]?.[point.c] && Number.isFinite(edgeCost(world, pos, point, opts));
+
+  if (cache.pathGoal !== goalKey || !next || !valid(next)) {
     cache.path = findGridPath(world, pos.r, pos.c, goalR, goalC, opts);
     cache.pathGoal = goalKey;
+    cache.edgeProgress = 0;
   }
 
-  const path =
-    cache?.path && cache.path.length > 0
-      ? cache.path
-      : findGridPath(world, pos.r, pos.c, goalR, goalC, opts);
+  const arrived = () => pos.r === goalR && pos.c === goalC;
+  const waypoint = cache.path?.[0];
+  if (!waypoint) return { arrived: arrived(), blocked: !arrived() };
 
-  if (path.length === 0) {
-    const distGoal = Math.hypot(goalR - pos.r, goalC - pos.c);
-    return { arrived: distGoal <= 0.35, blocked: distGoal > 0.35 };
-  }
+  const cost = edgeCost(world, pos, waypoint, opts);
+  cache.edgeProgress = (cache.edgeProgress ?? 0) + speed;
+  if (cache.edgeProgress < cost) return { arrived: false, blocked: false };
 
-  let budget = speed;
-  while (budget > 0.001 && path.length > 0) {
-    const wp = path[0];
-    // Re-check dynamic wall blocking along cached waypoint
-    if (!opts.ignoreEnemyWalls && isEnemyIntactWall(world, wp.r, wp.c, opts.moverClanId)) {
-      if (cache) cache.path = [];
-      return { arrived: false, blocked: true };
-    }
-    const dr = wp.r - pos.r;
-    const dc = wp.c - pos.c;
-    const dist = Math.hypot(dr, dc);
-    if (dist <= 0.06) {
-      pos.r = wp.r;
-      pos.c = wp.c;
-      path.shift();
-      continue;
-    }
-    const tile = world.grid[Math.round(pos.r)]?.[Math.round(pos.c)];
-    const roadMult = tile?.building?.type === 'road' ? 1.35 : 1.0;
-    const effBudget = budget * roadMult;
-    if (effBudget >= dist) {
-      pos.r = wp.r;
-      pos.c = wp.c;
-      budget -= dist / roadMult;
-      path.shift();
-    } else {
-      const frac = effBudget / dist;
-      pos.r += dr * frac;
-      pos.c += dc * frac;
-      budget = 0;
-    }
-  }
-
-  const arrived = Math.hypot(goalR - pos.r, goalC - pos.c) <= 0.35;
-  const blocked = !arrived && path.length === 0;
-  return { arrived, blocked };
+  cache.edgeProgress -= cost;
+  pos.r = waypoint.r;
+  pos.c = waypoint.c;
+  cache.path?.shift();
+  return { arrived: arrived(), blocked: false, entered: world.grid[pos.r][pos.c] };
 }

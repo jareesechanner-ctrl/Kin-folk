@@ -90,14 +90,14 @@ export const BattleReportModal: React.FC<BattleReportModalProps> = ({
               <div className="flex items-center gap-4">
                 {att && (
                   <div className="flex items-center gap-2 px-2.5 py-1.5 rounded bg-stone-950/70 border border-stone-700">
-                    <ClanEmblem emblem={att.emblem} color={att.color} size={16} />
+                    <ClanEmblem emblems={att.unionEmblems} emblem={att.emblem} color={att.color} size={16} />
                     <span className="text-xs font-semibold text-stone-100">{att.name}</span>
                   </div>
                 )}
                 <span className="text-amber-400 font-serif font-bold text-sm">VS</span>
                 {def && (
                   <div className="flex items-center gap-2 px-2.5 py-1.5 rounded bg-stone-950/70 border border-stone-700">
-                    <ClanEmblem emblem={def.emblem} color={def.color} size={16} />
+                    <ClanEmblem emblems={def.unionEmblems} emblem={def.emblem} color={def.color} size={16} />
                     <span className="text-xs font-semibold text-stone-100">{def.name}</span>
                   </div>
                 )}
@@ -132,6 +132,21 @@ export const BattleReportModal: React.FC<BattleReportModalProps> = ({
             </div>
           </section>
 
+          {report.armyId && <section className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-stone-800">
+            <div className="rounded border border-stone-200 bg-white p-3">
+              <h3 className="font-semibold mb-1">Wounded</h3>
+              {report.wounded?.length ? <ul className="list-disc pl-4">
+                {report.wounded.map(person => <li key={person.id}>{person.name} · {person.role}</li>)}
+              </ul> : <p>None recorded</p>}
+            </div>
+            <div className="rounded border border-stone-200 bg-white p-3">
+              <h3 className="font-semibold mb-1">Aftermath</h3>
+              <p>{report.landTilesChanged ?? 0} land tiles changed hands</p>
+              <p>Defences and buildings lost · {report.buildingsLost?.join(', ') || 'None'}</p>
+              <p>Fought bravely · {report.brave?.join(', ') || 'None singled out'}</p>
+            </div>
+          </section>}
+
           {/* Side-by-Side Force Breakdown */}
           <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Defenders Card */}
@@ -143,7 +158,7 @@ export const BattleReportModal: React.FC<BattleReportModalProps> = ({
               <header className="flex items-start justify-between gap-2 border-b border-stone-200 pb-2.5">
                 <div>
                   <div className="flex items-center gap-2">
-                    {def && <ClanEmblem emblem={def.emblem} color={def.color} size={14} />}
+                    {def && <ClanEmblem emblems={def.unionEmblems} emblem={def.emblem} color={def.color} size={14} />}
                     <h3 className="font-serif text-lg font-semibold text-stone-900">
                       {def?.name || 'Defenders'} (Defenders)
                     </h3>
@@ -203,7 +218,7 @@ export const BattleReportModal: React.FC<BattleReportModalProps> = ({
               <header className="flex items-start justify-between gap-2 border-b border-stone-200 pb-2.5">
                 <div>
                   <div className="flex items-center gap-2">
-                    {att && <ClanEmblem emblem={att.emblem} color={att.color} size={14} />}
+                    {att && <ClanEmblem emblems={att.unionEmblems} emblem={att.emblem} color={att.color} size={14} />}
                     <h3 className="font-serif text-lg font-semibold text-stone-900">
                       {att?.name || 'Attackers'} (Attackers)
                     </h3>

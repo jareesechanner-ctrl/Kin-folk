@@ -16,6 +16,7 @@ interface BottomBarProps {
 const OVERLAYS: { id: MapOverlayMode; label: string }[] = [
   { id: 'none', label: 'Standard' },
   { id: 'territory', label: 'Territory' },
+  { id: 'movement', label: 'Movement cost' },
   { id: 'relations', label: 'Relations' },
   { id: 'resources', label: 'Resources' },
   { id: 'happiness', label: 'Mood' },
@@ -67,7 +68,9 @@ export const BottomBar: React.FC<BottomBarProps> = ({
         </div>
 
         <div className="hidden lg:block text-[11px] font-mono text-stone-500 truncate max-w-[300px]">
-          {hoverInfo || 'Drag map or WASD to move · Click minimap'}
+          {hoverInfo || (overlay === 'movement'
+            ? 'Road 0.5 · Grass 1 · Forest 2 · Hill / Ford 3 · Marsh 4 · Red blocked'
+            : 'Drag map or WASD to move · Click minimap')}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">

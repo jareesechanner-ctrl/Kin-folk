@@ -171,7 +171,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <ClanEmblem emblem={clan.emblem} color={clan.color} size={14} />
+                      {clan.alive && <ClanEmblem emblems={clan.unionEmblems} emblem={clan.emblem} color={clan.color} size={14} />}
                       <div className="min-w-0">
                         <div className="text-sm font-semibold text-stone-900 truncate">
                           {clan.name}
@@ -188,6 +188,16 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
                       <div className="text-[11px] text-stone-500">
                         {moodText} ({avgHappy})
                       </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-2 space-y-1">
+                    <div className="flex justify-between text-[11px] text-stone-600">
+                      <span>Realm Share</span><span>{(clan.realmShare ?? 0).toFixed(1)}%</span>
+                    </div>
+                    <div role="progressbar" aria-label={`${clan.name} realm share`} aria-valuenow={clan.realmShare ?? 0}
+                      className="h-1.5 rounded bg-stone-200 overflow-hidden">
+                      <div className="h-full" style={{ width: `${clan.realmShare ?? 0}%`, backgroundColor: clan.color }} />
                     </div>
                   </div>
 

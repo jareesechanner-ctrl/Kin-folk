@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Crown, PanelLeftOpen, PanelRightOpen, Swords } from 'lucide-react';
+import { BattleWatchPanel } from './components/BattleWatchPanel';
+import { interveneInBattle } from './sim/war';
 import { BattleReportModal } from './components/BattleReportModal';
 import { BottomBar } from './components/BottomBar';
 import { ChronicleModal } from './components/ChronicleModal';
@@ -34,7 +36,7 @@ import {
 } from './sim/creatorPowers';
 import { getClanPeople } from './sim/people';
 import { SeededRNG } from './sim/rng';
-import { ACTIVE_SLOT_KEY, loadWorldFromSlot, stepDay } from './sim/simulation';
+import { ACTIVE_SLOT_KEY, checkRealmUnification, loadWorldFromSlot, stepDay } from './sim/simulation';
 import {
   ClanDraft,
   CreatorToolMode,
@@ -49,11 +51,17 @@ import { createInitialWorld, findBestHomeTile, foundClanAt } from './sim/worldGe
 const INTRO_SEEN_KEY = 'kinsfolk_seen_intro_v1';
 
 export default function App() {
-  const [world, setWorld] = useState<WorldState>(() => {
+  const [world, setWorldState] = useState<WorldState>(() => {
     const activeSlot = Number(localStorage.getItem(ACTIVE_SLOT_KEY) || '0');
     const saved = loadWorldFromSlot(activeSlot);
     return saved || createInitialWorld('eldervale-77');
   });
+
+  const worldRef = useRef(world);
+  const setWorld = useCallback((next: WorldState) => {
+    worldRef.current = next;
+    setWorldState(next);
+  }, []);
 
   const [speed, setSpeed] = useState<TimeSpeed>(1);
   const [overlay, setOverlay] = useState<MapOverlayMode>('territory');
@@ -65,7 +73,7 @@ export default function App() {
   const [followPersonId, setFollowPersonId] = useState<string | null>(null);
   const [hoverInfo, setHoverInfo] = useState<string | null>(null);
   const [zoomPct, setZoomPct] = useState<number>(72);
-  const [jumpRequest, setJumpRequest] = useState<{ r: number; c: number; ts: number } | null>(
+  const [jumpRequest, setJumpRequest] = useState<{ r: number; c: number; ts: number; battle?: boolean } | null>(
     null
   );
   const [zoomTrigger, setZoomTrigger] = useState<{
@@ -84,16 +92,40 @@ export default function App() {
   const [showHelp, setShowHelp] = useState(() => !localStorage.getItem(INTRO_SEEN_KEY));
   const [useGeminiChronicle, setUseGeminiChronicle] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [unifiedDismissed, setUnifiedDismissed] = useState(false);
-  const [battleToast, setBattleToast] = useState<{
-    armyId: string;
-    title: string;
-    r: number;
-    c: number;
-  } | null>(null);
-  const seenBattleArmiesRef = useRef<Set<string>>(new Set());
-  const watchingArmyRef = useRef<string | null>(null);
-  const lastShownReportRef = useRef<string | null>(world.lastCompletedBattleId || null);
+  const [dismissedVictory, setDismissedVictory] = useState('');
+  const victoryKey = world.realmUnified ? `${world.seed}:${world.realmUnified.winnerClanId}:${world.realmUnified.year}:${world.realmUnified.season}` : '';
+  const showingVictory = !!victoryKey && victoryKey !== dismissedVictory;
+  useEffect(() => {
+    if (!victoryKey) setDismissedVictory('');
+  }, [victoryKey]);
+  const [watching, setWatching] = useState<{ armyId: string; previousSpeed: TimeSpeed } | null>(null);
+  const [dismissedBattles, setDismissedBattles] = useState<string[]>([]);
+  const watchedArmy = world.armies.find(army => army.id === watching?.armyId);
+  const watchedReport = watching && world.battleReports.find(report => report.armyId === watching.armyId);
+  const battleToast = world.armies.find(army => army.state !== 'returning' &&
+    (army.engagementStarted !== undefined || army.state === 'fighting') && !dismissedBattles.includes(army.id));
+  const leaveBattle = useCallback((reportId?: string) => {
+    if (!watching) return;
+    const { previousSpeed, armyId } = watching;
+    setDismissedBattles(ids => [...ids, armyId]);
+    setWatching(null);
+    setSpeed(previousSpeed);
+    if (reportId) setActiveBattleReportId(reportId);
+  }, [watching]);
+  const watchedR = watchedArmy?.siegeWall?.r ?? watchedArmy?.r;
+  const watchedC = watchedArmy?.siegeWall?.c ?? watchedArmy?.c;
+  useEffect(() => {
+    if (!watching || watchedR === undefined || watchedC === undefined || watchedReport) return;
+    setJumpRequest({ r: watchedR, c: watchedC, ts: Date.now(), battle: true });
+  }, [watching, watchedR, watchedC, watchedReport?.id]);
+  useEffect(() => {
+    if (!watching) return;
+    if (watchedReport) {
+      const timer = window.setTimeout(() => leaveBattle(watchedReport.id), 1800);
+      return () => window.clearTimeout(timer);
+    }
+    if (!watchedArmy || watchedArmy.state === 'returning') leaveBattle();
+  }, [watching, watchedArmy?.id, watchedArmy?.state, watchedReport?.id, leaveBattle]);
   const [leftOpen, setLeftOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : true
   );
@@ -108,67 +140,25 @@ export default function App() {
     noticeTimerRef.current = window.setTimeout(() => setNotice(null), 3600);
   }, []);
 
-  // Watch Battle toast & post-battle report handoff
-  useEffect(() => {
-    const fightingArmy = world.armies.find((a) => a.state === 'fighting');
-    if (fightingArmy && !seenBattleArmiesRef.current.has(fightingArmy.id)) {
-      seenBattleArmiesRef.current.add(fightingArmy.id);
-      const att = world.clans[fightingArmy.clanId]?.name || 'Warband';
-      const tgt = world.settlements[fightingArmy.targetSettlementId]?.name || 'Settlement';
-      setBattleToast({
-        armyId: fightingArmy.id,
-        title: `${fightingArmy.mission === 'siege' ? 'Siege' : fightingArmy.mission === 'raid' ? 'Raid' : 'Battle'} of ${tgt} (${att})`,
-        r: Math.round(fightingArmy.r),
-        c: Math.round(fightingArmy.c),
-      });
-    } else if (!fightingArmy && battleToast) {
-      setBattleToast(null);
-    }
-
-    if (
-      world.lastCompletedBattleId &&
-      world.lastCompletedBattleId !== lastShownReportRef.current
-    ) {
-      lastShownReportRef.current = world.lastCompletedBattleId;
-      if (watchingArmyRef.current) {
-        watchingArmyRef.current = null;
-        setActiveBattleReportId(world.lastCompletedBattleId);
-      }
-    }
-  }, [world.armies, world.lastCompletedBattleId, world.clans, world.settlements, battleToast]);
-
   // Simulation loop at 1x / 3x / 10x
   useEffect(() => {
-    if (speed === 0) return;
-    const intervalMs = speed === 1 ? 650 : speed === 3 ? 220 : 75;
+    if (!watching && (showingVictory || speed === 0 || activeBattleReportId)) return;
+    const intervalMs = watching || speed === 1 ? 650 : speed === 3 ? 220 : 75;
     const timer = window.setInterval(() => {
-      setWorld((prev) => {
-        const clone: WorldState = {
-          ...prev,
-          clans: { ...prev.clans },
-          settlements: { ...prev.settlements },
-          people: { ...prev.people },
-          relations: { ...prev.relations },
-          armies: [...prev.armies],
-          battleReports: [...prev.battleReports],
-          events: [...prev.events],
-          chronicle: [...prev.chronicle],
-        };
-        stepDay(clone);
-        return clone;
-      });
+      const next = structuredClone(worldRef.current);
+      stepDay(next);
+      setWorld(next);
     }, intervalMs);
 
     return () => window.clearInterval(timer);
-  }, [speed]);
+  }, [speed, showingVictory, setWorld, watching, activeBattleReportId]);
 
   const mutateWorld = useCallback((fn: (w: WorldState) => void) => {
-    setWorld((prev) => {
-      const clone: WorldState = structuredClone(prev);
-      fn(clone);
-      return clone;
-    });
-  }, []);
+    const next = structuredClone(worldRef.current);
+    fn(next);
+    checkRealmUnification(next);
+    setWorld(next);
+  }, [setWorld]);
 
   const handleTileClick = useCallback(
     (r: number, c: number, clickedPersonId?: string) => {
@@ -189,11 +179,13 @@ export default function App() {
         tool.kind === 'plant_forest' ||
         tool.kind === 'place_water'
       ) {
+        let changed = false;
         mutateWorld((w) => {
           const rng = new SeededRNG(w.rngState);
-          shapeTileTerrain(w, r, c, tool.kind, rng);
+          changed = shapeTileTerrain(w, r, c, tool.kind, rng);
           w.rngState = rng.state;
         });
+        if (!changed) showNotice('Terrain cannot be changed here while it is occupied or protected.');
         return;
       }
 
@@ -202,8 +194,7 @@ export default function App() {
         mutateWorld((w) => {
           const res = issueClearLandTask(w, r, c, tool.clanId);
           if (!res.ok) clearMsg = res.reason || 'Cannot clear land here.';
-          else if (res.instant) clearMsg = 'Wild land cleared into fertile grassland.';
-          else clearMsg = 'Land clearing task assigned to nearest clan.';
+          else clearMsg = 'Land clearing task assigned.';
         });
         if (clearMsg) showNotice(clearMsg);
         return;
@@ -217,25 +208,19 @@ export default function App() {
       }
 
       if (tool.kind === 'place_building') {
-        const check = canPlaceBuilding(world, r, c, tool.buildingType, tool.clanId, true);
+        const type = tool.buildingType;
+        const defence = ['wall', 'gatehouse', 'watchtower', 'bridge'].includes(type);
+        const check = canPlaceBuilding(worldRef.current, r, c, type, tool.clanId, !defence);
         if (!check.ok) {
           showNotice(check.reason || 'Cannot place building here.');
           return;
         }
-        mutateWorld((w) => {
-          const placed = placeBuilding(w, r, c, tool.buildingType, tool.clanId, {
-            free: false,
-            instant: false,
-          });
-          if (!placed) {
-            // Try free creator placement if clan lacks resources
-            placeBuilding(w, r, c, tool.buildingType, tool.clanId, {
-              free: true,
-              instant: false,
-            });
-          }
-          updateTerritory(w);
+        let placed = false;
+        mutateWorld(w => {
+          placed = !!placeBuilding(w, r, c, type, tool.clanId) ||
+            (!defence && !!placeBuilding(w, r, c, type, tool.clanId, { free: true }));
         });
+        if (!placed) showNotice('The clan lacks the materials for construction.');
         return;
       }
 
@@ -360,7 +345,7 @@ export default function App() {
         totalPop={totalPop}
         clanCount={aliveClans.length}
         followPersonName={followPerson?.alive ? followPerson.name : null}
-        onSetSpeed={setSpeed}
+        onSetSpeed={next => { if (!watching) setSpeed(next); }}
         onOpenFoundClan={() => setShowFoundClan(true)}
         onOpenDominion={() => setShowDominion(true)}
         onOpenChronicle={() => setShowChronicle(true)}
@@ -470,54 +455,46 @@ export default function App() {
             </div>
           )}
 
-          {battleToast && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 bg-red-950/95 text-white border border-red-400/60 px-3.5 py-2 rounded shadow-xl flex items-center gap-3 z-30">
-              <Swords className="w-4 h-4 text-red-300 shrink-0" />
-              <span className="text-xs font-medium whitespace-nowrap">{battleToast.title}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setFollowPersonId(null);
-                  setSpeed(1);
-                  watchingArmyRef.current = battleToast.armyId;
-                  setJumpRequest({ r: battleToast.r, c: battleToast.c, ts: Date.now() });
-                  setBattleToast(null);
-                }}
-                className="px-2.5 py-1 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-stone-950 rounded transition-colors whitespace-nowrap"
-              >
-                Watch Battle (1x)
+          {battleToast && !watching && (
+            <div role="status" className="absolute top-3 left-1/2 -translate-x-1/2 max-w-[calc(100%-1rem)] bg-red-950/95 text-white border border-red-400/60 px-3 py-2 rounded shadow-xl flex items-center gap-2 z-30">
+              <button type="button" onClick={() => {
+                setFollowPersonId(null);
+                setWatching({ armyId: battleToast.id, previousSpeed: speed });
+                setSpeed(1);
+              }} className="inline-flex items-center gap-2 text-xs font-semibold text-amber-200">
+                <Swords className="w-4 h-4 shrink-0" aria-hidden="true" />
+                Battle at {world.settlements[battleToast.targetSettlementId]?.name ?? 'the frontier'}: Watch?
               </button>
-              <button
-                type="button"
-                onClick={() => setBattleToast(null)}
-                className="text-xs text-red-200 hover:text-white"
-              >
-                ×
-              </button>
+              <button type="button" aria-label="Dismiss battle notice"
+                onClick={() => setDismissedBattles(ids => [...ids, battleToast.id])}>×</button>
             </div>
           )}
+          {watching && (watchedArmy || watchedReport) && (
+            <BattleWatchPanel key={watching.armyId} world={world} army={watchedArmy}
+              report={watchedReport || undefined} onLeave={() => leaveBattle()}
+              onIntervene={(power, side) => {
+                let result = '';
+                mutateWorld(next => { result = interveneInBattle(next, watching.armyId, power, side); });
+                return result;
+              }} />
+          )}
 
-          {world.realmUnified && !unifiedDismissed && (
-            <div className="absolute top-14 left-1/2 -translate-x-1/2 bg-amber-950/95 text-amber-100 border border-amber-400 px-4 py-2.5 rounded shadow-xl flex items-center gap-3 z-30 max-w-lg">
-              <Crown className="w-4 h-4 text-amber-300 shrink-0" />
-              <div className="text-xs">
-                <strong>Realm Unified under {world.realmUnified.winnerClanName}!</strong>{' '}
-                <span>{world.realmUnified.summary}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowDominion(true)}
-                className="px-2 py-1 text-[11px] font-semibold bg-amber-500 text-stone-950 rounded shrink-0"
-              >
-                View
-              </button>
-              <button
-                type="button"
-                onClick={() => setUnifiedDismissed(true)}
-                className="text-xs text-amber-300 hover:text-white shrink-0"
-              >
-                ×
-              </button>
+          {world.realmUnified && showingVictory && !watching && !activeBattleReportId && (
+            <div className="absolute inset-0 z-40 bg-stone-950/80 flex items-center justify-center p-4">
+              <section role="dialog" aria-modal="true" aria-label="Realm Unified"
+                className="w-full max-w-lg max-h-full overflow-auto rounded-md border border-amber-500 bg-[#faf8f5] p-5 space-y-3">
+                <Crown className="w-7 h-7 text-amber-700" />
+                <h2 className="text-2xl font-serif text-stone-900">Realm Unified</h2>
+                <p className="text-sm text-stone-700">{world.realmUnified.summary}</p>
+                {!!world.realmUnified.milestones?.length && <ul className="list-disc pl-5 text-xs space-y-1">
+                  {world.realmUnified.milestones.map((title, i) => <li key={i}>{title}</li>)}
+                </ul>}
+                {!!world.realmUnified.founders?.length && <p className="text-xs text-stone-600">
+                  Founders remembered · {world.realmUnified.founders.join(', ')}
+                </p>}
+                <button type="button" onClick={() => setDismissedVictory(victoryKey)}
+                  className="rounded bg-amber-800 text-white px-3 py-2 text-sm">Continue watching</button>
+              </section>
             </div>
           )}
 
@@ -551,7 +528,7 @@ export default function App() {
               let msg = '';
               mutateWorld((w) => {
                 const res = upgradeWall(w, r, c, false);
-                msg = res.ok ? `Wall upgraded to ${res.label}.` : res.reason || 'Cannot upgrade wall.';
+                msg = res.ok ? `Upgraded to ${res.label}.` : res.reason || 'Cannot upgrade this defence.';
               });
               if (msg) showNotice(msg);
             }}
@@ -559,11 +536,7 @@ export default function App() {
               let msg = '';
               mutateWorld((w) => {
                 const res = issueClearLandTask(w, r, c);
-                msg = res.ok
-                  ? res.instant
-                    ? 'Cleared wild land into fertile grassland.'
-                    : 'Assigned clan builders & woodcutters to clear this tile.'
-                  : res.reason || 'Cannot clear land here.';
+                msg = res.ok ? 'Land clearing task assigned.' : res.reason || 'Cannot clear land here.';
               });
               if (msg) showNotice(msg);
             }}
@@ -680,6 +653,9 @@ export default function App() {
         <SaveLoadModal
           world={world}
           onLoadWorld={(w) => {
+            leaveBattle();
+            setDismissedBattles([]);
+            setDismissedVictory('');
             setWorld(w);
             setFollowPersonId(null);
             const first = Object.values(w.clans)[0];
@@ -687,6 +663,9 @@ export default function App() {
           }}
           onNewWorld={(seed) => {
             const fresh = createInitialWorld(seed);
+            leaveBattle();
+            setDismissedBattles([]);
+            setDismissedVictory('');
             setWorld(fresh);
             setFollowPersonId(null);
             const first = Object.values(fresh.clans)[0];

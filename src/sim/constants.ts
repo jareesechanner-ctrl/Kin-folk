@@ -42,7 +42,7 @@ export const WALL_TIERS: Record<
     defenseBonus: 22,
     maxHp: 160,
     upgradeCost: {},
-    description: 'Sharpened oak stakes blocking enemy movement until breached.',
+    description: 'Sharpened oak stakes that block all traffic until breached.',
   },
   2: {
     tier: 2,
@@ -54,11 +54,11 @@ export const WALL_TIERS: Record<
   },
   3: {
     tier: 3,
-    name: 'Gatehouse Keep',
+    name: 'Fortified Wall',
     defenseBonus: 56,
     maxHp: 420,
     upgradeCost: { stone: 28, iron: 6, gold: 8 },
-    description: 'Twin-towered fortress gatehouse commanding border chokepoints.',
+    description: 'Reinforced stone ramparts with towers and iron bracing.',
   },
 };
 
@@ -161,14 +161,14 @@ export const TERRAIN_INFO: Record<
       's23_forest_var3_pine_cedar',
     ],
     defaultResources: ['wood', 'food', 'herbs'],
-    description: 'Dense timberlands rich in lumber, wild game, and medicinal herbs.',
+    description: 'Costs 2 movement, slows cavalry, conceals units at a distance, and yields timber.',
   },
   hills: {
     label: 'Hills',
     elevation: 2,
     passable: true,
     buildable: true,
-    defenseBonus: 20,
+    defenseBonus: 25,
     tileVariants: [
       's09_plateau_level1',
       's11_meadow_rock_outcrop_v2',
@@ -177,7 +177,7 @@ export const TERRAIN_INFO: Record<
       's32_slope_var4_shepherd_pasture',
     ],
     defaultResources: ['stone', 'iron', 'clay', 'food'],
-    description: 'Elevated ridges offering defensible ground, stone, clay, and highland grazing.',
+    description: 'Costs 3 movement. Defenders gain 25% strength and watchtowers gain +1 range.',
   },
   mountains: {
     label: 'Mountains',
@@ -191,7 +191,7 @@ export const TERRAIN_INFO: Record<
       'm40_highland_var6_geologist_camp',
     ],
     defaultResources: ['iron', 'stone', 'gold'],
-    description: 'Impassable crags rich in iron, stone, and gold; require a Cobble Road pass to cross.',
+    description: 'Impassable. Adjacent workers can extract iron, stone, and gold.',
   },
   river: {
     label: 'River',
@@ -201,7 +201,7 @@ export const TERRAIN_INFO: Record<
     defenseBonus: 12,
     tileVariants: ['d11_canal_straight', 'c07_river_ford_stone'],
     defaultResources: ['food', 'clay'],
-    description: 'Deep freshwater barrier impassable without a bridge, stone ford, or harbor docks.',
+    description: 'Deep water requires a bridge or a boat from docks. Fords cost 3. Attacking from a crossing costs 30% strength.',
   },
   lake: {
     label: 'Lake',
@@ -211,7 +211,7 @@ export const TERRAIN_INFO: Record<
     defenseBonus: 0,
     tileVariants: ['m36_highland_var2_larch_pool', 'm14_frozen_tarn_lake'],
     defaultResources: ['food'],
-    description: 'Deep freshwater basin teeming with fish along its shores.',
+    description: 'Impassable on foot. Traders can cross by boat between docks.',
   },
   coast: {
     label: 'Coast',
@@ -242,7 +242,7 @@ export const TERRAIN_INFO: Record<
       'm45_wetland_var5_mangrove_arch',
     ],
     defaultResources: ['herbs', 'clay', 'wood'],
-    description: 'Misty fens yielding rare healing herbs and rich pottery clay.',
+    description: 'Costs 4 movement, reduces army morale and raises illness risk. Builders can drain it using wood.',
   },
 };
 
@@ -311,7 +311,7 @@ export const BUILDINGS: Record<BuildingType, BuildingSpec> = {
     cost: { wood: 10 },
     buildWork: 14,
     unlockStage: 'Hamlet',
-    allowedTerrains: ['grassland', 'hills', 'marsh'],
+    allowedTerrains: ['grassland', 'hills'],
     housing: 0,
     job: 'farmer',
     defense: 0,
@@ -444,7 +444,7 @@ export const BUILDINGS: Record<BuildingType, BuildingSpec> = {
     type: 'watchtower',
     label: 'Watchtower',
     tileId: 'b08_watchtower',
-    cost: { wood: 16, stone: 14 },
+    cost: { wood: 22 },
     buildWork: 18,
     unlockStage: 'Town',
     housing: 0,
@@ -454,14 +454,25 @@ export const BUILDINGS: Record<BuildingType, BuildingSpec> = {
   },
   wall: {
     type: 'wall',
-    label: 'Palisade & Keep',
+    label: 'Palisade',
     tileId: 'b31_highland_keep_sw',
-    cost: { stone: 26, wood: 16 },
+    cost: { wood: 26 },
     buildWork: 24,
-    unlockStage: 'Town',
+    unlockStage: 'Village',
     housing: 0,
     defense: 24,
     description: 'Fortified ramparts forcing enemies into costly sieges.',
+  },
+  gatehouse: {
+    type: 'gatehouse', label: 'Gatehouse', tileId: 'b31_highland_keep_sw',
+    cost: { wood: 24 }, buildWork: 20, unlockStage: 'Village', housing: 0,
+    defense: 18, description: 'A border gate admitting only its own clan until breached.',
+  },
+  bridge: {
+    type: 'bridge', label: 'Bridge', tileId: 'r03_road_cross',
+    cost: { wood: 20, stone: 6 }, buildWork: 16, unlockStage: 'Hamlet',
+    allowedTerrains: ['river'], housing: 0, defense: 0,
+    description: 'A land crossing over deep river tiles.',
   },
   docks: {
     type: 'docks',
@@ -470,7 +481,7 @@ export const BUILDINGS: Record<BuildingType, BuildingSpec> = {
     cost: { wood: 18, stone: 8 },
     buildWork: 18,
     unlockStage: 'Hamlet',
-    allowedTerrains: ['coast', 'river'],
+    allowedTerrains: ['coast', 'grassland', 'forest', 'hills', 'marsh'],
     housing: 0,
     job: 'trader',
     defense: 4,

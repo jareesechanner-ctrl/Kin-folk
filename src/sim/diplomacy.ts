@@ -1,3 +1,5 @@
+import { findGridPath } from './pathfinding';
+import { checkBreakaways } from './realm';
 import { hasTouchingBorder, updateSettlementStages, updateTerritory } from './buildings';
 import { addEvent, getClanPeople, nextId } from './people';
 import { SeededRNG } from './rng';
@@ -151,6 +153,20 @@ export function arrangeClanMarriage(
   return true;
 }
 
+function eligibleHeir(world: WorldState, clan: Clan) {
+  return getClanPeople(world, clan.id)
+    .filter(person => person.age >= 16 && !person.partnerId &&
+      person.parents?.includes(clan.leaderId ?? ''))
+    .sort((a, b) => b.age - a.age || a.id.localeCompare(b.id))[0];
+}
+
+function blendColors(a: string, b: string): string {
+  return '#' + [1, 3, 5].map(offset => {
+    const channel = (color: string) => Number.parseInt(color.slice(offset, offset + 2), 16);
+    return Math.round((channel(a) + channel(b)) / 2).toString(16).padStart(2, '0');
+  }).join('');
+}
+
 export function canFormDynasticUnion(
   world: WorldState,
   clanAId: string,
@@ -162,16 +178,8 @@ export function canFormDynasticUnion(
     return { ready: false, readinessPct: 0, reason: 'Both clans must be active.' };
   }
   const rel = getRelation(world, cA.id, cB.id);
-  const popA = getClanPeople(world, cA.id);
-  const popB = getClanPeople(world, cB.id);
-  const heirA =
-    popA.find((p) => p.age >= 16 && !p.partnerId && p.parents?.some((pid) => pid === cA.leaderId)) ||
-    popA.find((p) => p.age >= 16 && !p.partnerId) ||
-    popA[0];
-  const heirB =
-    popB.find((p) => p.age >= 16 && !p.partnerId && p.parents?.some((pid) => pid === cB.leaderId)) ||
-    popB.find((p) => p.age >= 16 && !p.partnerId) ||
-    popB[0];
+  const heirA = eligibleHeir(world, cA);
+  const heirB = eligibleHeir(world, cB);
 
   const openAvg = (cA.temperament.openness + cB.temperament.openness) / 2;
   const hasAlliance = rel.treaties.some((t) => t.type === 'alliance') || rel.state === 'allied';
@@ -179,17 +187,18 @@ export function canFormDynasticUnion(
   let score = Math.max(0, rel.opinion) * 0.7 + openAvg * 0.45 + (hasAlliance ? 22 : 0) + (hasTrade ? 10 : 0);
   if (rel.state === 'war' || rel.state === 'blood_feud') score = 8;
   const pct = Math.min(100, Math.max(5, Math.round(score)));
-  const ready = rel.state !== 'war' && rel.state !== 'blood_feud' && (hasAlliance || (rel.opinion >= 35 && openAvg >= 52));
+  const ready = !!heirA && !!heirB && rel.state !== 'war' && rel.state !== 'blood_feud' &&
+    (hasAlliance || rel.opinion > 60) && Math.min(cA.temperament.openness, cB.temperament.openness) >= 60;
   return {
     ready,
     readinessPct: pct,
     heirAName: heirA ? `${heirA.name} (${heirA.age})` : undefined,
     heirBName: heirB ? `${heirB.name} (${heirB.age})` : undefined,
-    reason: ready
+    reason: !heirA || !heirB ? 'Each clan needs an unmarried adult heir.' : ready
       ? 'Both realms are aligned for a peaceful dynastic merger.'
       : rel.state === 'war'
         ? 'Cannot unite peacefully while at war.'
-        : 'Needs alliance or higher opinion & openness.',
+        : 'Each clan needs Openness 60 and either an alliance or opinion above 60.',
   };
 }
 
@@ -205,36 +214,41 @@ export function arrangeDynasticUnion(
     return { ok: false, reason: 'Select two active clans.' };
   }
 
-  const popA = getClanPeople(world, rawA.id);
-  const popB = getClanPeople(world, rawB.id);
-  const [senior, junior] = popA.length >= popB.length ? [rawA, rawB] : [rawB, rawA];
-  const sPop = getClanPeople(world, senior.id);
-  const jPop = getClanPeople(world, junior.id);
-
-  // Pick notable/heir pair
-  const spouseA =
-    sPop.find((p) => p.age >= 16 && !p.partnerId && p.parents?.some((id) => id === senior.leaderId)) ||
-    sPop.find((p) => p.age >= 16 && !p.partnerId) ||
-    sPop[0];
-  const spouseB =
-    jPop.find((p) => p.age >= 16 && !p.partnerId && p.parents?.some((id) => id === junior.leaderId)) ||
-    jPop.find((p) => p.age >= 16 && !p.partnerId) ||
-    jPop[0];
-
-  if (spouseA && spouseB) {
-    if (spouseA.partnerId && world.people[spouseA.partnerId]) {
-      world.people[spouseA.partnerId].partnerId = null;
-    }
-    if (spouseB.partnerId && world.people[spouseB.partnerId]) {
-      world.people[spouseB.partnerId].partnerId = null;
-    }
-    spouseA.partnerId = spouseB.id;
-    spouseB.partnerId = spouseA.id;
-    spouseA.isNotable = true;
-    spouseB.isNotable = true;
-    spouseA.history.push(`Sealed the Dynastic Union uniting ${senior.name} and ${junior.name} (Y${world.year}).`);
-    spouseB.history.push(`Sealed the Dynastic Union uniting ${junior.name} with ${senior.name} (Y${world.year}).`);
+  const heirA = eligibleHeir(world, rawA);
+  const heirB = eligibleHeir(world, rawB);
+  if (!heirA || !heirB) return { ok: false, reason: 'Each clan needs an unmarried adult heir.' };
+  if (!byCreator) {
+    const check = canFormDynasticUnion(world, clanAId, clanBId);
+    if (!check.ready) return { ok: false, reason: check.reason };
   }
+  const elderA = heirA.age > heirB.age || (heirA.age === heirB.age && heirA.id < heirB.id);
+  const [senior, junior] = elderA ? [rawA, rawB] : [rawB, rawA];
+  const [spouseA, spouseB] = elderA ? [heirA, heirB] : [heirB, heirA];
+  const jPop = getClanPeople(world, junior.id);
+  const seniorName = senior.name;
+  const juniorName = junior.name;
+  senior.founderName ??= senior.dynasty[0]?.name ?? seniorName;
+  senior.unionEmblems = [
+    ...(senior.unionEmblems ?? [{ emblem: senior.emblem, color: senior.color }]),
+    ...(junior.unionEmblems ?? [{ emblem: junior.emblem, color: junior.color }]),
+  ];
+  senior.color = blendColors(senior.color, junior.color);
+  senior.name = `${seniorName}–${juniorName}`;
+  for (const key of Object.keys(senior.temperament) as (keyof Clan['temperament'])[]) {
+    senior.temperament[key] = (senior.temperament[key] + junior.temperament[key]) / 2;
+  }
+
+  spouseA.partnerId = spouseB.id;
+  spouseB.partnerId = spouseA.id;
+  spouseA.isNotable = spouseB.isNotable = true;
+  const wedding = `Wed to unite ${seniorName} and ${juniorName} (Y${world.year}).`;
+  spouseA.history.push(wedding);
+  spouseB.history.push(wedding);
+  const priorRuler = senior.dynasty.at(-1);
+  if (priorRuler) priorRuler.endYear = world.year;
+  senior.leaderId = spouseA.id;
+  senior.culture.government = 'Hereditary chief';
+  senior.dynasty.push({ personId: spouseA.id, name: spouseA.name, startYear: world.year, title: 'Dynastic Ruler' });
 
   // Merge junior settlements & buildings into senior clan
   for (const s of Object.values(world.settlements)) {
@@ -257,6 +271,7 @@ export function arrangeDynasticUnion(
         tile.clearingTask.clanId = senior.id;
       }
       if (tile.ownerClanId === junior.id) {
+        tile.claimSettlementId = tile.settlementId ?? undefined;
         tile.ownerClanId = senior.id;
       }
     }
@@ -265,6 +280,7 @@ export function arrangeDynasticUnion(
   // Merge folk & stockpiles
   for (const p of jPop) {
     p.clanId = senior.id;
+    if (p.id !== spouseB.id) p.displacedFromClanId = junior.id;
     p.happiness = Math.min(100, p.happiness + 14);
     p.moodReason = `Celebrating the Dynastic Union with ${senior.name}`;
     p.history.push(`Became citizen of united ${senior.name} via dynastic marriage (Y${world.year}).`);
@@ -285,7 +301,8 @@ export function arrangeDynasticUnion(
   updateTerritory(world);
 
   const pairText = spouseA && spouseB ? `${spouseA.name} & ${spouseB.name}` : 'both royal houses';
-  const title = `Dynastic Union: ${senior.name} & ${junior.name}`;
+  const title = `Dynastic Union: ${seniorName} & ${juniorName}`;
+  (world.realmHistory ??= []).push({ kind: 'marriage', clanId: senior.id, title });
   const desc = byCreator
     ? `By Creator blessing, the marriage of ${pairText} peacefully merged ${junior.name} into ${senior.name} under one banner.`
     : `Through the marriage of ${pairText}, ${senior.name} and ${junior.name} united their towns, folk, and crowns in peace.`;
@@ -311,7 +328,11 @@ export function arrangeDynasticUnion(
     type: 'dynasty',
   });
 
-  return { ok: true, seniorName: senior.name, juniorName: junior.name };
+  const factionRng = new SeededRNG(`${world.seed}:${world.totalDays}:${senior.id}:${junior.id}`);
+  if (junior.temperament.loyalty < 45 || junior.temperament.aggression > 65) {
+    checkBreakaways(world, factionRng, junior.id);
+  }
+  return { ok: true, seniorName: senior.name, juniorName };
 }
 
 export function declareWar(
@@ -392,6 +413,13 @@ export function makePeace(
       (army.clanId === clanBId && army.targetClanId === clanAId)
     ) {
       army.state = 'returning';
+      army.siegeApproach = undefined;
+      army.path = [];
+      const origin = world.settlements[army.originSettlementId];
+      if (origin) {
+        army.targetR = origin.centerR;
+        army.targetC = origin.centerC;
+      }
     }
   }
 
@@ -407,6 +435,28 @@ export function makePeace(
     r: s?.centerR,
     c: s?.centerC,
   });
+}
+
+function dispatchTrader(world: WorldState, from: Clan, to: Clan) {
+  const deployed = new Set(world.armies.flatMap(army => army.warriorIds));
+  const trader = getClanPeople(world, from.id).find(person =>
+    person.job === 'trader' && !person.tradeTrip && !deployed.has(person.id));
+  if (!trader) return;
+
+  const destinations = Object.values(world.settlements)
+    .filter(town => town.clanId === to.id)
+    .map(town => ({ r: town.centerR, c: town.centerC }));
+  for (const row of world.grid) for (const tile of row) {
+    if (tile.building?.clanId === to.id && tile.building.stage === 'complete' &&
+        (tile.building.type === 'market' || tile.building.type === 'docks')) destinations.unshift(tile);
+  }
+  const opts = { moverClanId: from.id, boat: true };
+  const destination = destinations.find(point =>
+    (trader.pos.r === point.r && trader.pos.c === point.c) ||
+    findGridPath(world, trader.pos.r, trader.pos.c, point.r, point.c, opts).length > 0);
+  if (destination) {
+    trader.tradeTrip = { r: destination.r, c: destination.c, partnerClanId: to.id, originClanId: from.id };
+  }
 }
 
 export function stepDiplomacySeasonal(world: WorldState, rng: SeededRNG) {
@@ -438,7 +488,7 @@ export function stepDiplomacySeasonal(world: WorldState, rng: SeededRNG) {
           clanId: a.id,
         });
       }
-      if (rel.state === 'unknown') continue;
+      if (!a.alive || !b.alive || rel.state === 'unknown') continue;
 
       // 2. Shared border friction
       if (hasTouchingBorder(world, a.id, b.id)) {
@@ -452,10 +502,8 @@ export function stepDiplomacySeasonal(world: WorldState, rng: SeededRNG) {
       for (const tr of rel.treaties) {
         tr.durationSeasons -= 1;
         if (tr.type === 'trade') {
-          a.stockpile.gold += 5;
-          b.stockpile.gold += 5;
-          a.stockpile.food += 3;
-          b.stockpile.food += 3;
+          dispatchTrader(world, a, b);
+          dispatchTrader(world, b, a);
         }
         if (tr.type === 'peace' && tr.fromClanId && tr.toClanId) {
           const payer = world.clans[tr.fromClanId];
@@ -549,7 +597,7 @@ export function stepDiplomacySeasonal(world: WorldState, rng: SeededRNG) {
 
       // Autonomous Dynastic Union between long-allied welcoming clans (Realm Unification by Marriage)
       const unionCheck = canFormDynasticUnion(world, a.id, b.id);
-      if (unionCheck.ready && unionCheck.readinessPct >= 75 && world.year >= 3 && rng.chance(0.18)) {
+      if (unionCheck.ready && rng.chance(0.18)) {
         arrangeDynasticUnion(world, a.id, b.id, false);
         continue;
       }

@@ -1,3 +1,4 @@
+import { isBridge, isDeepWater, tileMoveCost } from '../sim/pathfinding';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
@@ -13,10 +14,10 @@ import {
   TILE_DATA_URIS,
 } from '../engine/tileAssets.js';
 import { getChromaSpriteFrame, preloadChromaSprites } from '../engine/chromaSprites';
-import { BUILDINGS, RESOURCE_INFO } from '../sim/constants';
+import { BUILDINGS, RESOURCE_INFO, WALL_TIERS, TERRAIN_INFO } from '../sim/constants';
 import { getRelation } from '../sim/diplomacy';
 import { getClanPeople } from '../sim/people';
-import { getClanUnitType } from '../sim/war';
+import { getBattleForces, getClanUnitType } from '../sim/war';
 import {
   ArmyUnitType,
   CreatorToolMode,
@@ -47,7 +48,7 @@ interface WorldCanvasProps {
   tool: CreatorToolMode;
   selection: SelectionTarget;
   followPersonId: string | null;
-  jumpRequest: { r: number; c: number; ts: number } | null;
+  jumpRequest: { r: number; c: number; ts: number; battle?: boolean } | null;
   zoomTrigger: { dir: 'in' | 'out' | 'reset' | 'center'; ts: number } | null;
   snapshotTrigger: number;
   onTileClick: (r: number, c: number, clickedPersonId?: string) => void;
@@ -111,6 +112,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   const minimapDragRef = useRef(false);
   const visualPeopleRef = useRef<Map<string, { r: number; c: number; facing: number }>>(new Map());
   const visualArmiesRef = useRef<Map<string, { r: number; c: number; facing: number }>>(new Map());
+  const cameraFlight = useRef<{ x: number; y: number; zoom: number } | null>(null);
   const cameraShakeRef = useRef<{ mag: number; triggeredArmies: Set<string> }>({
     mag: 0,
     triggeredArmies: new Set(),
@@ -187,6 +189,13 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
     if (!jumpRequest || !containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
     const { ox, oy } = cellToScreenWorld(jumpRequest.r, jumpRequest.c);
+    if (jumpRequest.battle) {
+      const zoom = 1.38;
+      cameraFlight.current = { zoom, x: rect.width / 2 - (ox + 64) * zoom,
+        y: rect.height * 0.63 - (oy + 84) * zoom };
+      return;
+    }
+    cameraFlight.current = null;
     const z = Math.max(cameraRef.current.zoom, 0.72);
     cameraRef.current.zoom = z;
     cameraRef.current.x = rect.width / 2 - (ox + 64) * z;
@@ -197,6 +206,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
   // Handle zoom controls from BottomBar
   useEffect(() => {
     if (!zoomTrigger || !containerRef.current) return;
+    cameraFlight.current = null;
     if (zoomTrigger.dir === 'center') {
       centerCamera();
       return;
@@ -349,7 +359,20 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       callbacksRef.current.onZoomChange?.(Math.round(newZ * 100));
     };
 
+    function isVisible(r: number, c: number) {
+      const tile = stateRef.current.world.grid[Math.round(r)]?.[Math.round(c)];
+      if (tile?.terrain !== 'forest') return true;
+      const camera = cameraRef.current;
+      const rect = container!.getBoundingClientRect();
+      const p = cellToScreenWorld(r, c);
+      return camera.zoom >= 0.65 && Math.hypot(
+        (p.ox + 64) * camera.zoom + camera.x - rect.width / 2,
+        (p.oy + 78) * camera.zoom + camera.y - rect.height / 2,
+      ) < 260;
+    }
+
     const onMouseDown = (e: MouseEvent) => {
+      cameraFlight.current = null;
       const rect = container.getBoundingClientRect();
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
@@ -396,12 +419,16 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         const t = stateRef.current.world.grid[cell.r]?.[cell.c];
         if (t) {
           const clan = t.ownerClanId ? stateRef.current.world.clans[t.ownerClanId] : null;
-          const bName = t.building ? BUILDINGS[t.building.type].label : '';
+          const b = t.building;
+          const bName = !b ? '' : b.type === 'wall' ? WALL_TIERS[b.wallTier ?? 1].name :
+            `${b.wallTier === 2 ? 'Stone ' : ''}${BUILDINGS[b.type].label}`;
+          const hp = b && ['wall', 'gatehouse', 'watchtower'].includes(b.type) ? `${Math.round(b.hp)}/${b.maxHp} HP${b.breached ? ' · Breached' : ''}` : '';
           const res = t.resource ? RESOURCE_INFO[t.resource].label : '';
           const parts = [
             `(${cell.r},${cell.c})`,
             t.terrain,
             bName,
+            hp,
             res,
             clan?.name,
           ].filter(Boolean);
@@ -433,7 +460,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         if (stateRef.current.tool.kind === 'inspect') {
           let bestD = 18;
           for (const p of Object.values(stateRef.current.world.people)) {
-            if (!p.alive) continue;
+            if (!p.alive || !isVisible(p.pos.r, p.pos.c)) continue;
             const vp = visualPeopleRef.current.get(p.id) || p.pos;
             const px = ORIGIN_X + (vp.c - vp.r) * HALF_W + 64;
             const py = ORIGIN_Y + (vp.r + vp.c) * QUARTER_W + 78;
@@ -463,6 +490,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
     let pinchStartZoom = 1;
 
     const onTouchStart = (e: TouchEvent) => {
+      cameraFlight.current = null;
       if (e.touches.length === 2) {
         touchPanning = false;
         pinchStartDist = Math.hypot(
@@ -529,7 +557,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         if (stateRef.current.tool.kind === 'inspect') {
           let bestD = 20;
           for (const p of Object.values(stateRef.current.world.people)) {
-            if (!p.alive) continue;
+            if (!p.alive || !isVisible(p.pos.r, p.pos.c)) continue;
             const vp = visualPeopleRef.current.get(p.id) || p.pos;
             const px = ORIGIN_X + (vp.c - vp.r) * HALF_W + 64;
             const py = ORIGIN_Y + (vp.r + vp.c) * QUARTER_W + 78;
@@ -568,7 +596,21 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       ctx.closePath();
     };
 
+    const landColors = new Map<number, { color: string; prior: string; changedAt: number }>();
+    const animationPhase = new Map<string, { phase: string; since: number }>();
     const render = (now: number) => {
+      const flight = cameraFlight.current;
+      if (flight) {
+        const camera = cameraRef.current;
+        camera.x += (flight.x - camera.x) * 0.095;
+        camera.y += (flight.y - camera.y) * 0.095;
+        camera.zoom += (flight.zoom - camera.zoom) * 0.095;
+        if (Math.abs(flight.x - camera.x) + Math.abs(flight.y - camera.y) < 1) {
+          Object.assign(camera, flight);
+          cameraFlight.current = null;
+          callbacksRef.current.onZoomChange?.(Math.round(camera.zoom * 100));
+        }
+      }
       const elapsed = (now - startTime) / 1000;
       const animFrame = Math.floor(elapsed * 2.8) % 4;
       const { world: w, overlay: ov, tool: tl, selection: sel, followPersonId: followId } =
@@ -598,8 +640,9 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
 
       // Detect newly breached walls to trigger a subtle cinematic camera shake
       for (const army of w.armies) {
-        if (army.breachedWall && !cameraShakeRef.current.triggeredArmies.has(army.id)) {
-          cameraShakeRef.current.triggeredArmies.add(army.id);
+        const breachKey = `${army.id}:${army.brokenDefences?.length ?? 0}`;
+        if (army.breachedWall && !cameraShakeRef.current.triggeredArmies.has(breachKey)) {
+          cameraShakeRef.current.triggeredArmies.add(breachKey);
           cameraShakeRef.current.mag = 9;
         }
       }
@@ -631,27 +674,6 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       ctx.scale(cameraRef.current.zoom, cameraRef.current.zoom);
       ctx.imageSmoothingEnabled = false;
 
-      // Identify fortified settlements & highest wall tier (1=Timber, 2=Stone, 3=Gatehouse Keep)
-      const fortifiedSettlements = new Map<string, { tier: 1 | 2 | 3; breached: boolean }>();
-      for (const s of Object.values(w.settlements)) {
-        if (s.stage !== 'Hamlet') {
-          fortifiedSettlements.set(s.id, { tier: 1, breached: false });
-        }
-      }
-      for (let r = 0; r < ROWS; r++) {
-        for (let c = 0; c < COLS; c++) {
-          const b = w.grid[r][c].building;
-          if (b && b.stage === 'complete' && (b.type === 'wall' || b.type === 'barracks' || b.type === 'watchtower')) {
-            const curr = fortifiedSettlements.get(b.settlementId) || { tier: 1 as 1 | 2 | 3, breached: false };
-            const t = (b.wallTier || 1) as 1 | 2 | 3;
-            if (t > curr.tier) curr.tier = t;
-            if (b.breached) curr.breached = true;
-            fortifiedSettlements.set(b.settlementId, curr);
-          }
-        }
-      }
-
-      // Helper: Draw 16-bit isometric defensive perimeter edge (Tier 1 Timber, Tier 2 Stone, Tier 3 Gatehouse, or Breached)
       const drawPalisadeEdge = (
         x1: number,
         y1: number,
@@ -869,6 +891,9 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           if (w.season === 'Winter' && tile.terrain === 'lake') {
             terrainTid = 'm14_frozen_tarn_lake';
           }
+          if (tile.clearingTask && tile.clearingTask.progress >= 65) {
+            terrainTid = TERRAIN_INFO.grassland.tileVariants[0];
+          }
           let baseImg = imageCacheRef.current[terrainTid];
           const tAnim = animCacheRef.current[terrainTid];
           if (tAnim && tAnim.length > 0) {
@@ -877,6 +902,23 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           }
           if (baseImg && baseImg.complete) {
             ctx.drawImage(baseImg, ox, oy);
+          }
+
+          if (ov === 'movement') {
+            const selectedClan = sel?.kind === 'clan' ? sel.clanId : undefined;
+            const cost = tileMoveCost(w, r, c, { moverClanId: selectedClan });
+            const color = ({ 0.5: '#0891b2', 1: '#15803d', 2: '#b59a15', 3: '#c56e11', 4: '#92400e' })[cost] ?? '#b91c1c';
+            ctx.save();
+            drawDiamond(ox, oy);
+            ctx.globalAlpha = 0.68;
+            ctx.fillStyle = color;
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 18px monospace';
+            ctx.textAlign = 'center';
+            if (cameraRef.current.zoom >= 0.4) ctx.fillText(Number.isFinite(cost) ? String(cost) : '×', ox + 64, oy + 101);
+            ctx.restore();
           }
 
           // Seasonal terrain & crop accents (16-bit isometric crispness)
@@ -964,7 +1006,17 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               const nRight = w.grid[r]?.[c + 1]?.ownerClanId !== tile.ownerClanId;
               const nBottom = w.grid[r + 1]?.[c]?.ownerClanId !== tile.ownerClanId;
               const nLeft = w.grid[r]?.[c - 1]?.ownerClanId !== tile.ownerClanId;
-              ctx.strokeStyle = owner.color;
+              const tileKey = r * COLS + c;
+              const previous = landColors.get(tileKey);
+              if (!previous || previous.color !== owner.color) {
+                landColors.set(tileKey, { color: owner.color, prior: previous?.color ?? owner.color, changedAt: now });
+              }
+              const transition = landColors.get(tileKey)!;
+              const progress = Math.min(1, (now - transition.changedAt) / 1150);
+              const channel = (offset: number) => Math.round(
+                parseInt(transition.prior.slice(offset, offset + 2), 16) * (1 - progress) +
+                parseInt(owner.color.slice(offset, offset + 2), 16) * progress);
+              ctx.strokeStyle = `rgb(${channel(1)},${channel(3)},${channel(5)})`;
               ctx.lineWidth = ov === 'territory' ? 2.6 : 1.6;
               if (nTop) {
                 ctx.beginPath();
@@ -1031,35 +1083,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             ctx.fill();
           }
 
-          // Back-facing Defensive Walls (painter-sorted BEFORE building)
-          const fortInfo = tile.settlementId ? fortifiedSettlements.get(tile.settlementId) : undefined;
-          const isFortifiedTile =
-            !!fortInfo &&
-            tile.terrain !== 'lake' &&
-            tile.terrain !== 'river';
-          const palClanColor = tile.ownerClanId ? w.clans[tile.ownerClanId]?.color : undefined;
-          const edgeTier = (tile.building?.type === 'wall' ? tile.building.wallTier || 1 : fortInfo?.tier || 1) as 1 | 2 | 3;
-          const edgeBreached = Boolean(tile.building?.type === 'wall' && tile.building.breached);
-          if (isFortifiedTile) {
-            const topNeighbor = w.grid[r - 1]?.[c];
-            if (topNeighbor && topNeighbor.settlementId !== tile.settlementId && topNeighbor.terrain !== 'lake') {
-              const hasGate = tile.building?.type === 'road' || topNeighbor.building?.type === 'road';
-              drawPalisadeEdge(ox + 64, oy + 64, ox + 128, oy + 96, hasGate, palClanColor, edgeTier, edgeBreached);
-            }
-            const leftNeighbor = w.grid[r]?.[c - 1];
-            if (leftNeighbor && leftNeighbor.settlementId !== tile.settlementId && leftNeighbor.terrain !== 'lake') {
-              const hasGate = tile.building?.type === 'road' || leftNeighbor.building?.type === 'road';
-              drawPalisadeEdge(ox, oy + 96, ox + 64, oy + 64, hasGate, palClanColor, edgeTier, edgeBreached);
-            }
-          }
-
-          // Isometric wooden river bridge on river fords & road river crossings
-          const isRiverBridge =
-            tile.terrain === 'river' &&
-            (tile.building?.type === 'road' || tile.visualTileId === 'c07_river_ford_stone');
-          if (isRiverBridge && (!tile.building || tile.building.stage === 'complete')) {
-            drawRiverBridge(ox, oy, r, c);
-          }
+          const isRiverBridge = isBridge(tile);
+          if (isRiverBridge) drawRiverBridge(ox, oy, r, c);
 
           // Draw Building on top of terrain with 4 distinct isometric construction stages
           if (tile.building) {
@@ -1172,11 +1197,11 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               ctx.fillRect(ox + 43, oy + 65, 42, 2);
             } else {
               // Stage 4: Complete building + wall tier stone upgrades + clan banner pennant
-              if (bImg && bImg.complete && !isRiverBridge) {
+              if (bImg && bImg.complete && !isRiverBridge && b.type !== 'wall' && !b.breached) {
                 ctx.drawImage(bImg, ox, oy);
               }
               // Wall tier upgrades & breach marker on wall tiles
-              if (b.type === 'wall') {
+              if (b.type === 'wall' && !b.breached) {
                 const wTier = b.wallTier || 1;
                 if (wTier === 2) {
                   // Stone Wall crenellations
@@ -1189,7 +1214,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
                     ctx.fillRect(ox + 46 + m * 10, oy + 58, 6, 5);
                   }
                 } else if (wTier === 3) {
-                  // Gatehouse Keep twin stone towers + arched portcullis
+                  // Reinforced wall towers and solid center
                   ctx.fillStyle = '#141312';
                   ctx.fillRect(ox + 40, oy + 48, 14, 30);
                   ctx.fillRect(ox + 74, oy + 48, 14, 30);
@@ -1199,7 +1224,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
                   ctx.fillRect(ox + 75, oy + 49, 12, 28);
                   ctx.fillStyle = '#64748b';
                   ctx.fillRect(ox + 54, oy + 57, 20, 16);
-                  ctx.fillStyle = '#1e293b';
+                  ctx.fillStyle = '#475569';
                   ctx.fillRect(ox + 59, oy + 63, 10, 11);
                 }
                 if (b.breached) {
@@ -1288,17 +1313,17 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             ctx.restore();
           }
 
-          // Front-facing Defensive Walls (painter-sorted AFTER building)
-          if (isFortifiedTile) {
-            const rightNeighbor = w.grid[r]?.[c + 1];
-            if (rightNeighbor && rightNeighbor.settlementId !== tile.settlementId && rightNeighbor.terrain !== 'lake') {
-              const hasGate = tile.building?.type === 'road' || rightNeighbor.building?.type === 'road';
-              drawPalisadeEdge(ox + 128, oy + 96, ox + 64, oy + 128, hasGate, palClanColor, edgeTier, edgeBreached);
-            }
-            const bottomNeighbor = w.grid[r + 1]?.[c];
-            if (bottomNeighbor && bottomNeighbor.settlementId !== tile.settlementId && bottomNeighbor.terrain !== 'lake') {
-              const hasGate = tile.building?.type === 'road' || bottomNeighbor.building?.type === 'road';
-              drawPalisadeEdge(ox + 64, oy + 128, ox, oy + 96, hasGate, palClanColor, edgeTier, edgeBreached);
+          if (tile.building?.stage === 'complete' && ['wall', 'gatehouse'].includes(tile.building.type)) {
+            const b = tile.building;
+            drawPalisadeEdge(ox + 128, oy + 96, ox, oy + 96, b.type === 'gatehouse',
+              w.clans[b.clanId]?.color, b.wallTier ?? 1, !!b.breached);
+          }
+
+          if (tile.building?.breached) {
+            const stone = (tile.building.wallTier ?? 1) > 1;
+            ctx.fillStyle = stone ? '#94a3b8' : '#92400e';
+            for (let k = 0; k < 7; k++) {
+              ctx.fillRect(ox + 40 + k * 7, oy + 95 + (k % 3) * 5, 6, 4);
             }
           }
 
@@ -1306,6 +1331,11 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           if (tile.disasterEffect) {
             const dType = tile.disasterEffect.type;
             if (dType === 'fire') {
+              for (let puff = 0; puff < 4; puff++) {
+                const rise = (elapsed * 0.7 + puff * 0.25) % 1;
+                ctx.fillStyle = `rgba(87,83,78,${(1 - rise) * 0.75})`;
+                ctx.fillRect(ox + 56 + rise * 12, oy + 72 - rise * 35, 5 + rise * 12, 4 + rise * 8);
+              }
               drawDiamond(ox, oy);
               ctx.fillStyle = 'rgba(220, 38, 38, 0.36)';
               ctx.fill();
@@ -1880,14 +1910,28 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           if (Math.abs(screenDx) > 0.004) {
             vp.facing = screenDx >= 0 ? 1 : -1;
           }
-          vp.r += (person.pos.r - vp.r) * 0.14;
-          vp.c += (person.pos.c - vp.c) * 0.14;
+          const r = person.pos.r - vp.r, c = person.pos.c - vp.c;
+          if (Math.abs(r) + Math.abs(c) > 1.02 || (Math.abs(r) > 0.01 && Math.abs(c) > 0.01)) {
+            vp.r = person.pos.r;
+            vp.c = person.pos.c;
+          } else {
+            vp.r += r * 0.18;
+            vp.c += c * 0.18;
+          }
         }
 
+        if (!isVisible(vp.r, vp.c)) continue;
         const distMoving = Math.hypot(person.pos.r - vp.r, person.pos.c - vp.c) > 0.035;
         const px = ORIGIN_X + (vp.c - vp.r) * HALF_W + 64;
         const py = ORIGIN_Y + (vp.r + vp.c) * QUARTER_W + 86;
 
+        const travelTile = w.grid[Math.round(vp.r)]?.[Math.round(vp.c)];
+        if (travelTile && isDeepWater(travelTile)) {
+          ctx.fillStyle = '#78350f';
+          ctx.beginPath();
+          ctx.ellipse(px, py + 3, 8, 3, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
         drawStylizedPerson(px, py, {
           clanColor: clan.color,
           job: person.job,
@@ -1943,13 +1987,21 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           if (Math.abs(screenDx) > 0.004) {
             va.facing = screenDx >= 0 ? 1 : -1;
           }
-          va.r += (army.r - va.r) * 0.18;
-          va.c += (army.c - va.c) * 0.18;
+          const r = army.r - va.r, c = army.c - va.c;
+          if (Math.abs(r) + Math.abs(c) > 1.02 || (Math.abs(r) > 0.01 && Math.abs(c) > 0.01)) {
+            va.r = army.r;
+            va.c = army.c;
+          } else {
+            va.r += r * 0.22;
+            va.c += c * 0.22;
+          }
         }
 
+        if (!isVisible(va.r, va.c)) continue;
         const ax = ORIGIN_X + (va.c - va.r) * HALF_W + 64;
         const ay = ORIGIN_Y + (va.r + va.c) * QUARTER_W + 76;
-        const isFighting = army.state === 'fighting';
+        const isFighting = army.state === 'fighting' || !!army.siegeWall;
+        const forces = isFighting ? getBattleForces(w, army) : undefined;
         const phase = army.battlePhase || 'clash';
 
         // Watchtower volleys firing arcing arrows with white pixel trails at approaching/fighting raiders
@@ -1976,56 +2028,64 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
 
               ctx.fillStyle = '#141312';
               ctx.fillRect(curX - 1.5, curY - 1.5, 3, 3);
+              if (prog > 0.92) {
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(ax - 3, ay - 5, 5, 5);
+              }
             }
           }
         }
 
-        // Choreographed 4-phase positioning
-        const attOffsetX = !isFighting
-          ? 0
-          : phase === 'rally'
-            ? -28
-            : phase === 'volley'
-              ? -24
-              : phase === 'clash'
-                ? -11
-                : army.routing
-                  ? -32
-                  : -14;
-        const defOffsetX =
-          phase === 'rally'
-            ? 28
-            : phase === 'volley'
-              ? 24
-              : phase === 'clash'
-                ? 11
-                : !army.routing
-                  ? 32
-                  : 14;
-
-        // Draw attacker formation (Mounted Riders flank wider along top/bottom in Rally & Clash)
-        const countVis = Math.min(6, army.warriorIds.length);
-        for (let k = 0; k < countVis; k++) {
-          let sx = ax + attOffsetX + ((k % 3) - 1) * 10;
-          let sy = ay + Math.floor(k / 3) * 9 - 4;
-          if (isFighting && army.unitType === 'Mounted Riders' && (k === 0 || k === countVis - 1)) {
-            const flankDir = k === 0 ? -1 : 1;
-            const inward = phase === 'clash' ? 10 : 0;
-            sx = ax + attOffsetX + inward;
-            sy = ay + flankDir * (phase === 'clash' ? 14 : 24);
-          }
-          drawStylizedPerson(sx, sy, {
-            clanColor: clan.color,
-            job: 'warrior',
-            gender: 'M',
-            weaponTier: clan.weaponTier || 0,
-            unitType: army.unitType,
-            moving: !isFighting || phase === 'clash' || (phase === 'rout' && army.routing),
-            attacking: isFighting && phase === 'clash',
-            inspired: isFighting && phase === 'rally',
-            phase: elapsed * 1.4 + k * 0.7,
-            facing: isFighting ? (phase === 'rout' && army.routing ? -1 : 1) : va.facing,
+        const phaseState = animationPhase.get(army.id);
+        if (phaseState?.phase !== phase) animationPhase.set(army.id, { phase, since: now });
+        const stagger = Math.min(1, (now - animationPhase.get(army.id)!.since) / 400);
+        // Sprite offsets stay on the army's current tile. Grid movement is owned by the simulation.
+        const attOffsetX = isFighting ? (phase === 'clash' ? -18 + 12 * stagger : -18) : 0;
+        const defOffsetX = phase === 'clash' ? 18 - 12 * stagger : 18;
+        const wallPoint = army.siegeWall && cellToScreenWorld(army.siegeWall.r, army.siegeWall.c);
+        const dxCenter = wallPoint ? wallPoint.ox + 64 : ax;
+        const dyCenter = wallPoint ? wallPoint.oy + 76 : ay;
+        const drawFormation = (ids: string[], x: number, y: number, unit: ArmyUnitType,
+          color: string, gear: number, side: number) => {
+          ids.forEach((id, k) => {
+            const person = w.people[id];
+            if (!person?.alive) return;
+            const row = k % 5 - Math.min(4, ids.length - 1) / 2;
+            const rank = Math.floor(k / 5);
+            const flank = unit === 'Mounted Riders' && Math.abs(row) >= 1;
+            const sx = x + side * rank * 7;
+            const sy = y + row * (flank ? 9 : 6);
+            drawStylizedPerson(sx, sy, {
+              clanColor: color, job: 'warrior', gender: person.gender, weaponTier: gear, unitType: unit,
+              moving: !isFighting || phase === 'clash', attacking: isFighting && phase === 'clash',
+              inspired: isFighting && phase === 'rally', phase: elapsed * 1.4 + k * 0.47,
+              facing: isFighting ? -side : va.facing,
+            });
           });
+        };
+        drawFormation(army.warriorIds, ax + attOffsetX, ay + 10, army.unitType, clan.color, clan.weaponTier || 0, -1);
+
+        if (army.breachTile && w.totalDays - army.breachTile.day <= 1) {
+          const point = cellToScreenWorld(army.breachTile.r, army.breachTile.c);
+          for (let chip = 0; chip < 5; chip++) {
+            const t = (elapsed * 1.2 + chip * 0.15) % 1;
+            ctx.fillStyle = chip % 2 ? '#94a3b8' : '#92400e';
+            ctx.fillRect(point.ox + 64 + (chip - 2) * 12 * t,
+              point.oy + 90 - Math.sin(t * Math.PI) * 20, 4, 3);
+          }
+        }
+        if (army.battleStormDays) {
+          ctx.fillStyle = 'rgba(30,41,59,.72)';
+          ctx.fillRect(ax - 32, ay - 63, 64, 11);
+          ctx.strokeStyle = '#bfdbfe';
+          for (let drop = 0; drop < 12; drop++) {
+            const offset = (elapsed * 65 + drop * 11) % 62;
+            const x = ax - 34 + drop * 6;
+            ctx.beginPath();
+            ctx.moveTo(x, ay - 54 + offset);
+            ctx.lineTo(x - 3, ay - 47 + offset);
+            ctx.stroke();
+          }
         }
 
         // Returning defeated rout pennant
@@ -2059,32 +2119,13 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         ctx.fillText(String(army.warriorIds.length), ax + attOffsetX + 12, ay - 22);
 
         if (isFighting && defClan) {
-          const defUnitType = getClanUnitType(w, defClan);
-          for (let d = 0; d < 4; d++) {
-            const dx = ax + defOffsetX + (d % 2) * 10;
-            const dy = ay + Math.floor(d / 2) * 9 - 2;
-            drawStylizedPerson(dx, dy, {
-              clanColor: defClan.color,
-              job: 'warrior',
-              gender: 'M',
-              weaponTier: defClan.weaponTier || 0,
-              unitType: defUnitType,
-              moving: phase === 'clash' || (phase === 'rout' && !army.routing),
-              attacking: phase === 'clash',
-              phase: elapsed * 1.6 + d * 0.9,
-              facing: phase === 'rout' && !army.routing ? 1 : -1,
-            });
-          }
-
-          if (phase === 'rout') {
-            // Surrender/retreat banner over routing defender/attacker
-            const rx = army.routing ? ax + attOffsetX - 6 : ax + defOffsetX + 8;
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(rx, ay - 28, 10, 7);
-            ctx.strokeStyle = '#141312';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(rx, ay - 28, 10, 7);
-          }
+          const defUnitType = forces?.defUnit ?? getClanUnitType(w, defClan);
+          if (!wallPoint) drawFormation(forces?.defWarriors.map(person => person.id) ?? [],
+            dxCenter + defOffsetX, dyCenter + 10, defUnitType, defClan.color, defClan.weaponTier || 0, 1);
+          ctx.fillStyle = '#292524';
+          ctx.fillRect(dxCenter + defOffsetX, dyCenter - 24, 2, 27);
+          ctx.fillStyle = defClan.color;
+          ctx.fillRect(dxCenter + defOffsetX, dyCenter - 25, 15, 8);
 
           // Phase 2 (Volley): Parabolic arrow volleys with crisp white pixel trails
           if (phase === 'volley' || phase === 'clash') {
@@ -2092,8 +2133,9 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             for (let s = 0; s < arrowCount; s++) {
               const sp = (elapsed * 2.1 + s * (1 / arrowCount)) % 1;
               const fromLeft = s % 2 === 0;
-              const startX = fromLeft ? ax + attOffsetX : ax + defOffsetX;
-              const endX = fromLeft ? ax + defOffsetX : ax + attOffsetX;
+              if ((fromLeft ? army.unitType : defUnitType) !== 'Archers') continue;
+              const startX = fromLeft ? ax + attOffsetX : dxCenter + defOffsetX;
+              const endX = fromLeft ? dxCenter + defOffsetX : ax + attOffsetX;
               const arcX = startX + (endX - startX) * sp;
               const arcY = ay - 12 - Math.sin(sp * Math.PI) * 22 + (s % 2) * 3;
               const pPrev = Math.max(0, sp - 0.14);
@@ -2111,6 +2153,10 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
 
               ctx.fillStyle = '#141312';
               ctx.fillRect(arcX + dirArrow - 1, arcY - 1, 2.5, 2.5);
+              if (sp > 0.93 && army.volleyHits?.some(hit => hit.side === (fromLeft ? 'attacker' : 'defender'))) {
+                ctx.fillStyle = 'rgba(255,255,255,0.85)';
+                ctx.fillRect(endX - 3, ay - 8, 6, 6);
+              }
             }
           }
 
@@ -2125,7 +2171,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             }
 
             ctx.save();
-            ctx.translate(ax, ay - 10);
+            ctx.translate(wallPoint ? dxCenter : ax, (wallPoint ? dyCenter : ay) - 10);
             const clashRot = Math.sin(elapsed * 16) * 0.16;
             ctx.rotate(clashRot);
             ctx.strokeStyle = '#141312';
@@ -2145,7 +2191,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             ctx.fillStyle = `rgba(250, 204, 21, ${sparkAlpha})`;
             for (let sp = 0; sp < 5; sp++) {
               const ang = elapsed * 7 + (sp * Math.PI * 2) / 5;
-              ctx.fillRect(ax + Math.cos(ang) * 8, ay - 10 + Math.sin(ang) * 6, 2.5, 2.5);
+              ctx.fillRect((wallPoint ? dxCenter : ax) + Math.cos(ang) * 8, (wallPoint ? dyCenter : ay) - 10 + Math.sin(ang) * 6, 2.5, 2.5);
             }
 
             if (army.breachedWall) {
@@ -2153,7 +2199,7 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               for (let rb = 0; rb < 4; rb++) {
                 const rp = (elapsed * 2.2 + rb * 0.25) % 1;
                 ctx.fillStyle = rb % 2 === 0 ? '#78350f' : '#94a3b8';
-                ctx.fillRect(ax + (rb - 1.5) * 7, ay - 6 - Math.sin(rp * Math.PI) * 16, 3, 3);
+                ctx.fillRect(dxCenter + (rb - 1.5) * 7, dyCenter - 6 - Math.sin(rp * Math.PI) * 16, 3, 3);
               }
             }
           }

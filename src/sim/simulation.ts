@@ -1,4 +1,5 @@
-import { updateSettlementStages, updateTerritory } from './buildings';
+import { checkBreakaways } from './realm';
+import { updateRealmShares, updateSettlementStages, updateTerritory } from './buildings';
 import { evaluateClanAi, executeSelfBuild } from './clanAi';
 import { DAYS_PER_SEASON, MAX_DIVINE_FAVOUR, SEASONS } from './constants';
 import { stepDiplomacySeasonal } from './diplomacy';
@@ -71,12 +72,12 @@ export function stepDay(world: WorldState): boolean {
   // Mid-season self-build & builder dispatch every 8 days so towns visibly expand
   if (world.day % 8 === 0) {
     for (const clan of Object.values(world.clans)) {
-      if (!clan.alive || !clan.selfBuild) continue;
+      if (!clan.alive) continue;
       const cap =
         Object.values(world.settlements).find((s) => s.clanId === clan.id && s.isCapital) ||
         Object.values(world.settlements).find((s) => s.clanId === clan.id);
       if (cap) {
-        executeSelfBuild(world, clan, cap, rng);
+        if (clan.selfBuild) executeSelfBuild(world, clan, cap, rng);
         assignJobsAndWorkplaces(world, clan, rng);
       }
     }
@@ -100,6 +101,9 @@ export function stepDay(world: WorldState): boolean {
   }
 
   world.rngState = rng.state;
+  if (seasonChanged && typeof localStorage !== 'undefined') {
+    saveWorldToSlot(world, Number(localStorage.getItem(ACTIVE_SLOT_KEY) ?? '0'));
+  }
   return seasonChanged;
 }
 
@@ -147,65 +151,56 @@ export function stepSeason(world: WorldState, rng: SeededRNG) {
     }
   }
 
+  checkBreakaways(world, rng);
   stepDiplomacySeasonal(world, rng);
   checkRealmUnification(world);
   const seasonFacts = triggerEmergentEvents(world, rng);
   writeSeasonalChronicle(world, seasonFacts);
 
-  // Auto-save to active slot
-  if (typeof localStorage !== 'undefined') {
-    const activeSlot = Number(localStorage.getItem(ACTIVE_SLOT_KEY) || '0');
-    saveWorldToSlot(world, activeSlot);
-  }
 }
 
+export const REALM_VICTORY_LABELS = {
+  conquest: 'By sword', marriage: 'By marriage', both: 'By sword and marriage', survival: 'Last surviving clan',
+};
+
 export function checkRealmUnification(world: WorldState) {
-  if (world.realmUnified) return;
   const allClans = Object.values(world.clans);
-  if (allClans.length < 2) return;
-  const alive = allClans.filter((c) => c.alive);
-  if (alive.length !== 1) return;
-
+  const alive = allClans.filter(clan => clan.alive);
+  if (alive.length !== 1 || allClans.length < 2) {
+    world.realmUnified = null;
+    return;
+  }
   const victor = alive[0];
-  const hadDynasticEntry = world.chronicle.some((e) => e.type === 'dynasty');
-  const method: 'conquest' | 'marriage' =
-    victor.warsWon > 0 && !hadDynasticEntry ? 'conquest' : hadDynasticEntry && victor.warsWon === 0 ? 'marriage' : victor.warsWon >= 2 ? 'conquest' : 'marriage';
+  if (world.realmUnified?.winnerClanId === victor.id) return;
 
-  const totalPop = getClanPeople(world, victor.id).length;
-  const settlements = Object.values(world.settlements).filter((s) => s.clanId === victor.id).length;
-  const summary =
-    method === 'conquest'
-      ? `By sword, siege, and relentless conquest, ${victor.name} absorbed every rival banner and united all ${settlements} settlements (${totalPop} souls) under one crown.`
-      : `Through royal vows, shared hearths, and dynastic marriage, ${victor.name} peacefully united ${settlements} settlements (${totalPop} souls) under one enduring banner.`;
-
-  world.realmUnified = {
-    winnerClanId: victor.id,
-    winnerClanName: victor.name,
-    method,
-    year: world.year,
-    season: world.season,
-    summary,
+  const belongsToVictor = (id: string) => {
+    const seen = new Set<string>();
+    while (id && !seen.has(id)) {
+      if (id === victor.id) return true;
+      seen.add(id);
+      id = world.clans[id]?.absorbedByClanId ?? '';
+    }
+    return false;
   };
-
-  addEvent(world, {
-    category: 'clan',
-    title: `Realm Unified under ${victor.name}!`,
-    description: summary,
-    clanId: victor.id,
-  });
-
+  const history = (world.realmHistory ?? []).filter(entry => belongsToVictor(entry.clanId));
+  const sword = history.some(entry => entry.kind === 'conquest');
+  const marriage = history.some(entry => entry.kind === 'marriage');
+  const method = sword && marriage ? 'both' : sword ? 'conquest' : marriage ? 'marriage' : 'survival';
+  const towns = Object.values(world.settlements).filter(town => town.clanId === victor.id).length;
+  const yearsTaken = Math.round(((world.totalDays - 1) / (DAYS_PER_SEASON * SEASONS.length)) * 100) / 100;
+  const founders = allClans.map(clan => clan.founderName ?? clan.dynasty[0]?.name ?? clan.name);
+  const milestones = history.map(entry => entry.title);
+  const summary = `${victor.name} is the sole ruling banner over ${towns} settlements and ${getClanPeople(world, victor.id).length} people. ${REALM_VICTORY_LABELS[method]} · ${yearsTaken} years.`;
+  world.realmUnified = {
+    winnerClanId: victor.id, winnerClanName: victor.name, method, year: world.year,
+    season: world.season, summary, yearsTaken, milestones, founders,
+  };
+  const title = `Realm Unified: ${victor.name}`;
+  addEvent(world, { category: 'clan', title, description: summary, clanId: victor.id });
   world.chronicle.unshift({
-    id: nextId(world, 'chr'),
-    year: world.year,
-    season: world.season,
-    title: `Realm Unified: The Crown of ${victor.name}`,
-    text: summary,
-    facts: [
-      `${victor.name} stands as the sole united dynasty in ${world.season} of Year ${world.year}.`,
-      `Victory Path: ${method === 'conquest' ? 'Conquest & Siege' : 'Dynastic Union'}.`,
-    ],
-    clanIds: allClans.map((c) => c.id),
-    type: 'unification',
+    id: nextId(world, 'chr'), year: world.year, season: world.season, title, text: summary,
+    facts: [...milestones, `Founders remembered: ${founders.join(', ')}.`],
+    clanIds: allClans.map(clan => clan.id), type: 'unification',
   });
 }
 
@@ -228,7 +223,9 @@ export function loadWorldFromSlot(slot: number): WorldState | null {
     const raw = localStorage.getItem(`${SAVE_SLOT_PREFIX}${slot}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    return parsed?.world || null;
+    const world: WorldState | undefined = parsed?.world;
+    if (world) updateRealmShares(world);
+    return world ?? null;
   } catch {
     return null;
   }

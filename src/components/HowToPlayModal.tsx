@@ -21,7 +21,7 @@ export const HowToPlayModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
         <div className="p-5 space-y-3 text-xs text-stone-700 leading-relaxed">
           <p>
             You are the creator of an isometric realm of living clans. Three starter clans already
-            tend their hearths — unpause time in the top bar or found up to three more custom clans.
+            tend their hearths. Inspect a starter clan, pause time from the top bar, or found a new clan.
           </p>
           <ul className="space-y-1.5 list-disc pl-4">
             <li>
@@ -31,7 +31,7 @@ export const HowToPlayModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
             </li>
             <li>
               <strong>Shape & Build:</strong> Use <em>Creator Powers</em> on the left to raise
-              mountains, carve rivers, place deposits, construct buildings, or toggle{' '}
+              mountains, carve rivers, place deposits, construct bridges and border defences, or toggle{' '}
               <em>Self-build</em> per clan.
             </li>
             <li>

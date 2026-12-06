@@ -1,3 +1,4 @@
+import { REALM_VICTORY_LABELS } from '../sim/simulation';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
@@ -38,20 +39,21 @@ export const RealmDominionModal: React.FC<RealmDominionModalProps> = ({
   // Count owned tiles per living clan for territory bar
   const territoryStats = useMemo(() => {
     const counts: Record<string, number> = {};
-    let totalOwned = 0;
+
     for (let r = 0; r < world.gridSize; r++) {
       for (let c = 0; c < world.gridSize; c++) {
         const owner = world.grid[r][c].ownerClanId;
-        if (owner && world.clans[owner]?.alive) {
+        const terrain = world.grid[r][c].terrain;
+        if (owner && world.clans[owner]?.alive && terrain !== 'lake' && terrain !== 'river') {
           counts[owner] = (counts[owner] || 0) + 1;
-          totalOwned += 1;
+
         }
       }
     }
     return aliveClans
       .map((clan) => {
         const tiles = counts[clan.id] || 0;
-        const sharePct = totalOwned > 0 ? Math.round((tiles / totalOwned) * 100) : Math.round(100 / Math.max(1, aliveClans.length));
+        const sharePct = Math.round(clan.realmShare ?? 0);
         const pop = getClanPeople(world, clan.id).length;
         return { clan, tiles, sharePct, pop };
       })
@@ -183,7 +185,7 @@ export const RealmDominionModal: React.FC<RealmDominionModalProps> = ({
                 <Crown className="w-6 h-6 text-amber-700 shrink-0" />
                 <div>
                   <div className="font-serif text-base font-bold text-stone-900">
-                    Realm United Under {world.realmUnified.winnerClanName} ({world.realmUnified.method === 'conquest' ? 'Victory by Conquest' : 'Victory by Dynastic Union'})
+                    Realm United Under {world.realmUnified.winnerClanName} ({REALM_VICTORY_LABELS[world.realmUnified.method]})
                   </div>
                   <p className="text-xs text-stone-700 mt-0.5">{world.realmUnified.summary}</p>
                 </div>
@@ -234,7 +236,7 @@ export const RealmDominionModal: React.FC<RealmDominionModalProps> = ({
                   }`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <ClanEmblem emblem={clan.emblem} color={clan.color} size={14} />
+                    <ClanEmblem emblems={clan.unionEmblems} emblem={clan.emblem} color={clan.color} size={14} />
                     <span className="text-xs font-semibold text-stone-900 truncate">
                       {clan.name}
                     </span>

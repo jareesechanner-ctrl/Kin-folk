@@ -1,3 +1,4 @@
+import { canCloseFortification } from './buildings';
 import {
   ALL_TRAITS,
   BUILDINGS,
@@ -7,7 +8,7 @@ import {
   TERRAIN_INFO,
   WEAPON_TIERS,
 } from './constants';
-import { stepAlongGridPath } from './pathfinding';
+import { findGridPath, isDeepWater, NEIGHBOURS, stepAlongGridPath, tileMoveCost } from './pathfinding';
 import { SeededRNG } from './rng';
 import {
   Clan,
@@ -184,7 +185,8 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
   }
 
   const houses = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'house' || b.type === 'longhouse'));
-  const unfinished = clanBuildings.filter((b) => b.stage !== 'complete');
+  const unfinished = clanBuildings.filter(b => b.stage !== 'complete' ||
+    (['wall', 'gatehouse', 'watchtower'].includes(b.type) && b.hp < b.maxHp));
   const farms = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'farm' || b.type === 'granary'));
   const lumber = clanBuildings.filter((b) => b.stage === 'complete' && b.type === 'lumber_camp');
   const mines = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'mine' || b.type === 'quarry'));
@@ -245,18 +247,11 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
       continue;
     }
 
+    if (p.tradeTrip) continue;
+
     if (p.age >= 58 && p.job !== 'chief' && rng.chance(0.5)) {
       p.job = 'elder';
       p.workTile = p.homeTile;
-      continue;
-    }
-
-    // Builders if construction is pending
-    if (unfinished.length > 0 && (assignedBuilders < maxBuilders || p.job === 'builder' || rng.chance(0.25))) {
-      const target = unfinished[assignedBuilders % unfinished.length];
-      p.job = 'builder';
-      p.workTile = { r: target.r, c: target.c };
-      assignedBuilders++;
       continue;
     }
 
@@ -266,6 +261,15 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
       p.job = world.grid[target.r][target.c].terrain === 'forest' ? 'woodcutter' : 'builder';
       p.workTile = { r: target.r, c: target.c };
       assignedClearers++;
+      continue;
+    }
+
+    // Builders if construction is pending
+    if (unfinished.length > 0 && (assignedBuilders < maxBuilders || p.job === 'builder' || rng.chance(0.25))) {
+      const target = unfinished[assignedBuilders % unfinished.length];
+      p.job = 'builder';
+      p.workTile = { r: target.r, c: target.c };
+      assignedBuilders++;
       continue;
     }
 
@@ -377,7 +381,11 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
 
     // 2. Work production (if adult & not marching in army)
     const isMarching = world.armies.some((a) => a.warriorIds.includes(p.id));
-    if (p.age >= 16 && !isMarching && p.illnessDays <= 0) {
+    const workTile = p.workTile ? world.grid[p.workTile.r]?.[p.workTile.c] : null;
+    const localWork = workTile && (workTile.clearingTask || p.job === 'builder' || p.job === 'miner');
+    const atWork = !workTile || Math.abs(workTile.r - p.pos.r) + Math.abs(workTile.c - p.pos.c) <= (localWork ? 1 : 0);
+    const requiresPresence = localWork || p.job === 'trader';
+    if (p.age >= 16 && !isMarching && p.illnessDays <= 0 && (!requiresPresence || atWork)) {
       const industryMult = 0.8 + (clan.temperament.industry / 100) * 0.5;
       const traitMult = p.traits.includes('Lazy') ? 0.8 : p.traits.includes('Clever') || p.traits.includes('Stoic') ? 1.2 : 1.0;
       const happyMult = 0.8 + (p.happiness / 100) * 0.35;
@@ -389,8 +397,10 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
 
       let foodProducedToday = 0;
 
-      if (wt?.clearingTask && wt.clearingTask.clanId === clan.id && (p.job === 'woodcutter' || p.job === 'builder')) {
-        wt.clearingTask.progress = Math.min(100, wt.clearingTask.progress + 14 * eff * sfx.buildSpeedMult);
+      if (wt?.clearingTask && wt.clearingTask.clanId === clan.id && ((wt.terrain === 'forest' && p.job === 'woodcutter') ||
+          (wt.terrain === 'marsh' && p.job === 'builder'))) {
+        const dailyWork = wt.terrain === 'forest' ? 14 : 7;
+        wt.clearingTask.progress = Math.min(100, wt.clearingTask.progress + dailyWork * eff * sfx.buildSpeedMult);
         if (wt.clearingTask.progress >= 100) {
           const oldTerrain = wt.terrain;
           wt.terrain = 'grassland';
@@ -476,9 +486,19 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
         clan.stockpile.herbs += 0.14 * eff;
       } else if (p.job === 'builder' && p.workTile) {
         const b = world.grid[p.workTile.r]?.[p.workTile.c]?.building;
-        if (b && b.stage !== 'complete') {
+        if (b?.clanId === clan.id && b.stage === 'complete' &&
+            ['wall', 'gatehouse', 'watchtower'].includes(b.type) && b.hp < b.maxHp &&
+            !world.armies.some(a => a.state !== 'returning' && a.targetClanId === clan.id &&
+              Math.abs(a.r - b.r) + Math.abs(a.c - b.c) <= 1)) {
+          const repair = Math.min(b.maxHp, b.hp + 8 * eff * sfx.buildSpeedMult);
+          if (repair < b.maxHp || canCloseFortification(world, b)) b.hp = repair;
+          if (b.hp >= b.maxHp) b.breached = false;
+        } else if (b?.clanId === clan.id && b.stage !== 'complete') {
           const buildGain = 5.4 * eff * sfx.buildSpeedMult;
           b.progress = Math.min(100, b.progress + buildGain);
+          if (b.progress >= 100 && !canCloseFortification(world, b)) {
+            b.progress = 99;
+          }
           if (b.progress >= 100) {
             b.stage = 'complete';
             p.buildingsBuilt += 1;
@@ -566,7 +586,8 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
     const plagueMult = settlement && settlement.plagueDays > 0 ? 4.5 : 1.0;
     const healerBonus = (healerCountByClan[p.clanId] || 0) * 0.015;
     if (p.illnessDays <= 0) {
-      if (rng.chance(sfx.illnessRisk * plagueMult * (p.hunger > 60 ? 1.5 : 0.6))) {
+      const marshRisk = world.grid[Math.round(p.pos.r)]?.[Math.round(p.pos.c)]?.terrain === 'marsh' ? 2.5 : 1;
+      if (rng.chance(sfx.illnessRisk * plagueMult * marshRisk * (p.hunger > 60 ? 1.5 : 0.6))) {
         p.illnessDays = rng.int(5, 12);
       }
     } else {
@@ -614,46 +635,58 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
       }
     }
 
+    if (p.displacedFromClanId) {
+      targetHappy -= 22;
+      if (p.happiness < 50) reason = 'Discontent under the new banner';
+    }
     if (p.traits.includes('Kind') || p.traits.includes('Stoic')) targetHappy += 5;
     if (p.traits.includes('Jealous') || p.traits.includes('Hot-headed')) targetHappy -= 5;
 
     p.happiness = Math.max(5, Math.min(100, p.happiness + (targetHappy - p.happiness) * 0.15));
     p.moodReason = reason;
 
-    // 6. 2D Isometric grid pathfinding commute (home <-> work / settlement patrol)
-    const workPhase = (world.day % 6) < 4;
-    let dest = workPhase && p.workTile ? p.workTile : (p.homeTile ?? p.workTile);
-    if (dest && p.homeTile && dest.r === p.homeTile.r && dest.c === p.homeTile.c && settlement) {
-      // Stroll across nearby settlement territory tiles so folk never stay frozen on one axis
-      if (world.day % 5 === (p.birthYear % 5)) {
-        const candR = Math.max(0, Math.min(world.gridSize - 1, settlement.centerR + rng.int(-2, 2)));
-        const candC = Math.max(0, Math.min(world.gridSize - 1, settlement.centerC + rng.int(-2, 2)));
-        const candTile = world.grid[candR]?.[candC];
-        if (
-          candTile &&
-          candTile.terrain !== 'lake' &&
-          candTile.terrain !== 'mountains' &&
-          candTile.terrain !== 'river' &&
-          candTile.ownerClanId === p.clanId
-        ) {
-          dest = { r: candR, c: candC };
+    if (!isMarching) {
+      const positionTile = world.grid[Math.round(p.pos.r)]?.[Math.round(p.pos.c)];
+      const opts = { moverClanId: p.clanId, boat: p.job === 'trader' || (!!positionTile && isDeepWater(positionTile)) };
+      const trip = p.tradeTrip;
+      const partner = trip ? world.clans[trip.partnerClanId] : null;
+      if (trip && (!partner?.alive || trip.originClanId !== p.clanId ||
+          world.grid[trip.r]?.[trip.c]?.ownerClanId !== trip.partnerClanId)) p.tradeTrip = undefined;
+      const working = p.workTile && (localWork || world.day % 6 < 4);
+      let dest = working ? p.workTile : (p.homeTile ?? p.workTile);
+      if (working && localWork && workTile) {
+        if (atWork) {
+          dest = null;
+        } else {
+          const here = { r: Math.round(p.pos.r), c: Math.round(p.pos.c) };
+          const candidates = NEIGHBOURS.flatMap(([dr, dc]) => {
+            const r = workTile.r + dr, c = workTile.c + dc;
+            if (!Number.isFinite(tileMoveCost(world, r, c, opts))) return [];
+            const path = findGridPath(world, here.r, here.c, r, c, opts);
+            return path.length ? [{ r, c, distance: path.length }] : [];
+          });
+          candidates.sort((a, b) => a.distance - b.distance);
+          dest = candidates[0] ?? null;
         }
       }
-    }
-    if (dest) {
-      p.pos.targetR = dest.r;
-      p.pos.targetC = dest.c;
-      const distToGoal = Math.hypot(dest.r - p.pos.r, dest.c - p.pos.c);
-      if (distToGoal > 0.25) {
-        stepAlongGridPath(world, p.pos, dest.r, dest.c, 0.55 * sfx.travelSpeedMult, p.pos, {
-          moverClanId: p.clanId,
-        });
-      } else {
-        // Gentle 2D wander around current tile in both r & c
-        const drW = (rng.next() - 0.5) * 0.32;
-        const dcW = (rng.next() - 0.5) * 0.32;
-        p.pos.r = Math.max(0, Math.min(world.gridSize - 1, dest.r + drW));
-        p.pos.c = Math.max(0, Math.min(world.gridSize - 1, dest.c + dcW));
+      dest = p.retreatTo ?? p.tradeTrip ?? dest;
+      if (dest) {
+        p.pos.targetR = dest.r;
+        p.pos.targetC = dest.c;
+        const result = stepAlongGridPath(world, p.pos, dest.r, dest.c, 0.55 * sfx.travelSpeedMult, p.pos, opts);
+        if (p.retreatTo) {
+          if (result.arrived) p.retreatTo = undefined;
+        } else if (p.tradeTrip && (result.arrived || result.blocked)) {
+          p.tradeTrip = undefined;
+          if (result.arrived && partner?.alive) {
+            clan.stockpile.gold += 5;
+            clan.stockpile.food += 3;
+            partner.stockpile.gold += 2;
+            addEvent(world, { category: 'diplomacy', title: 'Trader arrives',
+              description: `${p.name} delivered cargo from ${clan.name} to ${partner.name}.`,
+              clanId: clan.id, personId: p.id, r: dest.r, c: dest.c });
+          }
+        }
       }
     }
 

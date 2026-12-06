@@ -5,10 +5,12 @@ export function ClanEmblem({
   emblem,
   color,
   size = 20,
+  emblems,
 }: {
   emblem: EmblemId;
   color: string;
   size?: number;
+  emblems?: { emblem: EmblemId; color: string }[];
 }) {
   const path = (() => {
     switch (emblem) {
@@ -38,6 +40,13 @@ export function ClanEmblem({
         return 'M12 5a2 2 0 100-4 2 2 0 000 4zm0 0v14m-5-9h10M5 14a7 7 0 0014 0';
     }
   })();
+
+  if (emblems?.length) {
+    return <span className="inline-flex shrink-0 items-center gap-px rounded p-0.5"
+      style={{ backgroundColor: color }} aria-label="Combined dynasty banner" role="img">
+      {emblems.map((mark, i) => <ClanEmblem key={i} {...mark} size={Math.max(8, size - 5)} />)}
+    </span>;
+  }
 
   return (
     <span

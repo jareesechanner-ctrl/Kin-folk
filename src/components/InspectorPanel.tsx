@@ -1,3 +1,4 @@
+import { tileMoveCost } from '../sim/pathfinding';
 import React, { useState } from 'react';
 import { Axe, Eye, EyeOff, Heart, Shield, Sparkles, Swords, X } from 'lucide-react';
 import { canUpgradeWall } from '../sim/buildings';
@@ -89,6 +90,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           const settlement = tile.settlementId ? world.settlements[tile.settlementId] : null;
           const bld = tile.building;
           const bSpec = bld ? BUILDINGS[bld.type] : null;
+          const movement = tileMoveCost(world, tile.r, tile.c, { moverClanId: owner?.id });
           const nearbyPeople = Object.values(world.people).filter(
             (p) => p.alive && Math.hypot(p.pos.r - tile.r, p.pos.c - tile.c) <= 1.2
           );
@@ -100,7 +102,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   {tInfo.label} ({tile.r}, {tile.c})
                 </div>
                 <div className="text-xs text-stone-500 mt-0.5">
-                  Elevation {tile.elevation} · Defense +{tInfo.defenseBonus}%
+                  Elevation {tile.elevation} · Defense +{tInfo.defenseBonus}% · {Number.isFinite(movement) ? `Move cost ${movement}` : 'Blocked on foot'}
                 </div>
                 <p className="text-xs text-stone-600 mt-2 leading-relaxed">{tInfo.description}</p>
               </div>
@@ -124,7 +126,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     className="w-full flex items-center justify-between text-left hover:bg-stone-50 p-1 rounded"
                   >
                     <span className="flex items-center gap-2 text-xs font-semibold text-stone-900">
-                      <ClanEmblem emblem={owner.emblem} color={owner.color} size={13} />
+                      <ClanEmblem emblems={owner.unionEmblems} emblem={owner.emblem} color={owner.color} size={13} />
                       <span>{owner.name}</span>
                     </span>
                     <span className="text-xs text-amber-700">Inspect Clan →</span>
@@ -143,7 +145,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     <span className="text-sm font-semibold text-stone-900">
                       {bld.type === 'wall'
                         ? WALL_TIERS[(bld.wallTier || 1) as 1 | 2 | 3].name
-                        : bSpec.label}
+                        : `${bld.wallTier === 2 ? 'Stone ' : ''}${bSpec.label}`}
                     </span>
                     <span className="text-xs font-mono text-stone-500 capitalize">
                       {bld.breached ? 'Breached' : bld.stage}
@@ -168,24 +170,24 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       </div>
                     </div>
                   )}
-                  {bld.type === 'wall' && bld.stage === 'complete' && (() => {
+                  {['wall', 'gatehouse', 'watchtower'].includes(bld.type) && bld.stage === 'complete' && (() => {
                     const upg = canUpgradeWall(world, tile.r, tile.c, false);
                     const tier = (bld.wallTier || 1) as 1 | 2 | 3;
                     return (
                       <div className="pt-2 border-t border-stone-100 space-y-2">
                         <div className="flex justify-between text-[11px] font-mono tabular-nums text-stone-600">
-                          <span>Defense +{WALL_TIERS[tier].defenseBonus}</span>
+                          <span>{bld.type === 'watchtower' ? `Arrow range ${2 + tier + (tile.terrain === 'hills' ? 1 : 0)}` :
+                            bld.type === 'gatehouse' ? 'Clan-only gate' : `Defense +${WALL_TIERS[tier].defenseBonus}`}</span>
                           <span>HP {Math.max(0, Math.round(bld.hp))}/{bld.maxHp}</span>
                         </div>
-                        {onUpgradeWall && (upg.nextTier || bld.breached) && (
+                        {bld.hp < bld.maxHp && <p className="text-xs text-amber-800">{bld.breached ? 'Breached · builders can restore it' : 'Damaged · builders can repair it'}</p>}
+                        {onUpgradeWall && upg.nextTier && (
                           <button
                             type="button"
                             onClick={() => onUpgradeWall(tile.r, tile.c)}
                             className="w-full py-1.5 px-2.5 text-xs font-semibold rounded bg-amber-700 hover:bg-amber-800 text-white transition-colors"
                           >
-                            {bld.breached
-                              ? 'Repair Breached Wall (6 wood)'
-                              : `Upgrade to ${WALL_TIERS[upg.nextTier!].name}`}
+                            Upgrade to {bld.type === 'wall' ? WALL_TIERS[upg.nextTier].name : `Stone ${bSpec.label}`}
                           </button>
                         )}
                       </div>
@@ -221,8 +223,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         className="w-full py-1.5 px-2.5 text-xs font-semibold rounded bg-emerald-700 hover:bg-emerald-800 text-white transition-colors"
                       >
                         {tile.terrain === 'forest'
-                          ? 'Clear Forest into Farmland'
-                          : 'Drain Marsh into Farmland'}
+                          ? 'Clear Forest for Timber'
+                          : 'Drain Marsh (8 wood)'}
                       </button>
                     )
                   )}
@@ -271,7 +273,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               {/* Clan Header */}
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <ClanEmblem emblem={clan.emblem} color={clan.color} size={20} />
+                  <ClanEmblem emblems={clan.unionEmblems} emblem={clan.emblem} color={clan.color} size={20} />
                   <div className="min-w-0">
                     <h3 className="text-base font-serif font-semibold text-stone-900 truncate">
                       {clan.name}
@@ -542,7 +544,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                               onClick={() => onSelect({ kind: 'clan', clanId: other.id })}
                               className="flex items-center gap-2 font-semibold text-xs text-stone-900 hover:underline"
                             >
-                              <ClanEmblem emblem={other.emblem} color={other.color} size={12} />
+                              <ClanEmblem emblems={other.unionEmblems} emblem={other.emblem} color={other.color} size={12} />
                               <span>{other.name}</span>
                             </button>
                             <div className="text-right">

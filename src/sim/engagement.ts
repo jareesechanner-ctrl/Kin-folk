@@ -23,6 +23,8 @@ export const DAMAGE_PER_FALLEN = 110;
 export const DAMAGE_PER_WOUND = 40;
 /** After this many days of melee the side with less fight left gives way. */
 export const MELEE_MAX_DAYS = 7;
+/** Share of pursuit damage that reaches defenders fleeing back into their own town. */
+export const PURSUIT_INTO_TOWN = 0.35;
 
 /** How much each squad role contributes in each phase. */
 const ROLE_FACTOR: Record<EngagementPhase, Record<SquadRoleName, number>> = {
@@ -162,6 +164,8 @@ export function combatTick(eng: Engagement, ctx: CombatContext, rng: SeededRNG):
   for (const side of ['attacker', 'defender'] as const) {
     let dmg = sideStrength(eng, side, ctx) * rng.float(0.85, 1.15);
     if (phase === 'pursuit' && eng.routedSide === side) dmg = 0;
+    // Routed defenders fall back among their own houses; the pursuit can't ride them down in the open
+    if (phase === 'pursuit' && eng.routedSide === 'defender') dmg *= PURSUIT_INTO_TOWN;
     if (ctx.storm) dmg *= side === 'attacker' ? 0.8 : 0.9;
     result.damage[side] = dmg;
   }

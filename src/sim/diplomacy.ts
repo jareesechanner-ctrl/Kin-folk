@@ -1,5 +1,5 @@
 import { findGridPath } from './pathfinding';
-import { chooseWarGoal } from './warGoals';
+import { chooseWarGoal, SPENT_FIGHTERS } from './warGoals';
 import { checkBreakaways } from './realm';
 import { hasTouchingBorder, updateSettlementStages, updateTerritory } from './buildings';
 import { addEvent, getClanPeople, nextId } from './people';
@@ -626,7 +626,10 @@ export function stepDiplomacySeasonal(world: WorldState, rng: SeededRNG) {
         // Cunning treaty break check (honest clans honor trade/alliance treaties)
         const honestLock = initiator.temperament.cunning < 45 && (hasTrade || hasAlliance);
         const canBreak = initiator.temperament.cunning > 60 || (!hasTrade && !hasAlliance);
-        if (!honestLock && canBreak && rel.opinion <= -32 && rng.chance(0.28 + (leaderHot ? 0.18 : 0))) {
+        // A clan bled thin, or far weaker than its rival, swallows its pride rather than start a war it can't fight
+        const fit = (id: string) => getClanPeople(world, id).filter((p) => p.age >= 16 && p.age <= 55).length;
+        const canFight = fit(initiator.id) >= SPENT_FIGHTERS && fit(initiator.id) >= fit(target.id) * 0.6;
+        if (!honestLock && canBreak && canFight && rel.opinion <= -32 && rng.chance(0.28 + (leaderHot ? 0.18 : 0))) {
           declareWar(world, initiator.id, target.id, 'Rivalry & territorial ambition');
         } else if (rng.chance(0.32)) {
           adjustRelationReason(rel, 'Diplomatic insult', -14);

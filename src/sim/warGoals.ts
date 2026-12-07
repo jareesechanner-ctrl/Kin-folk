@@ -10,6 +10,8 @@ import type { BattleReport, DiplomaticRelation, WarGoal, WarGoalKind, WorldState
 /** Conquest of a clan's last settlement waits until the realm is established. */
 export const CONQUEST_FROM_YEAR = 5;
 const REPELS_TO_END = 2;
+/** A clan with fewer fighting-age folk than this sues for peace after another defeat. */
+export const SPENT_FIGHTERS = 8;
 
 const GOAL_LABEL: Record<WarGoalKind, string> = {
   plunder: 'Plunder their stores',
@@ -67,6 +69,14 @@ export function advanceWarGoal(world: WorldState, goal: WarGoal, report: BattleR
     if (report.type === 'siege') goal.siegeWins++;
   } else if (report.winnerClanId === goal.targetId) {
     goal.repelled++;
+  }
+  // A rival bled down to a handful of fighting folk can't go on: the claimant has what it came for
+  const fighters = (id: string) => Object.values(world.people).filter((p) => p.alive && p.clanId === id && p.age >= 16 && p.age <= 55).length;
+  const loserId = report.winnerClanId === goal.claimantId ? goal.targetId : report.winnerClanId === goal.targetId ? goal.claimantId : null;
+  if (loserId && fighters(loserId) < SPENT_FIGHTERS && !(goal.kind === 'conquest' && loserId === goal.targetId)) {
+    const winnerId = loserId === goal.claimantId ? goal.targetId : goal.claimantId;
+    return { ended: true, winnerId, loserId, vassal: goal.kind === 'subjugate' && loserId === goal.targetId,
+      text: `${world.clans[loserId]?.name} has too few fighters left and sues for peace with ${world.clans[winnerId]?.name}.` };
   }
   if (goal.repelled >= REPELS_TO_END) {
     return { ended: true, winnerId: goal.targetId, loserId: goal.claimantId, vassal: false,

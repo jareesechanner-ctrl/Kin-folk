@@ -5,7 +5,8 @@ import { combatTick, sideMorale, startEngagement } from '../src/sim/engagement';
 import { SeededRNG } from '../src/sim/rng';
 import { scoreSiegeOptions, SiegePiece } from '../src/sim/siege';
 import type { BattleReport, BuildingType, WorldState } from '../src/sim/types';
-import { stepArmiesDaily } from '../src/sim/war';
+import { plunderFood, stepArmiesDaily } from '../src/sim/war';
+import { FOOD_PER_PERSON_PER_DAY } from '../src/sim/growth';
 import { advanceWarGoal, chooseWarGoal } from '../src/sim/warGoals';
 import { createInitialWorld } from '../src/sim/worldGen';
 
@@ -171,4 +172,25 @@ test('a war ends once its goal is met, or once the claimant is beaten off twice'
   // Conquest needs an established realm
   world.year = 1;
   assert.notEqual(chooseWarGoal(world, a.id, b.id, '', -95).kind, 'conquest');
+});
+
+test('plunder leaves the defeated two seasons of food', () => {
+  const reserve = 20 * FOOD_PER_PERSON_PER_DAY * 60;
+  assert.equal(plunderFood(reserve, 20), 0);
+  assert.equal(plunderFood(reserve - 50, 20), 0);
+  const taken = plunderFood(reserve + 1000, 20);
+  assert.ok(taken > 0 && reserve + 1000 - taken >= reserve);
+});
+
+test('a side bled below its fighting folk sues for peace after another defeat', () => {
+  const world = createInitialWorld('vale-101');
+  const [a, b] = Object.values(world.clans);
+  const goal = chooseWarGoal(world, a.id, b.id, 'Old grudge', -30);
+  // The claimant is down to a handful of fighters and loses again at home
+  for (const p of Object.values(world.people)) if (p.clanId === a.id && p.age >= 16) p.alive = false;
+  const outcome = advanceWarGoal(world, goal, {
+    attackerClanId: b.id, defenderClanId: a.id, winnerClanId: b.id, type: 'battle',
+  } as BattleReport);
+  assert.equal(outcome.ended, true);
+  assert.equal(outcome.ended && outcome.loserId, a.id);
 });

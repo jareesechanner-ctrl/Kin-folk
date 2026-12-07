@@ -5,6 +5,7 @@ import { updateSettlementStages, updateTerritory } from './buildings';
 import { adjustRelationReason, getDiplomaticLabel, getRelation, makePeace } from './diplomacy';
 import { findGridPath, isEnemyIntactWall, stepAlongGridPath } from './pathfinding';
 import { addEvent, getClanPeople, killPerson, nextId } from './people';
+import { FOOD_PER_PERSON_PER_DAY } from './growth';
 import { SeededRNG } from './rng';
 import { combatTick, sideMorale, startEngagement } from './engagement';
 import { garrisonOf, planSiege, siegeDay } from './siege';
@@ -193,7 +194,8 @@ function beginEngagement(world: WorldState, army: ArmyGroup, entry: EngagementEn
   army.state = 'fighting';
   army.engagementStarted ??= world.totalDays;
   if (!forces || !attacker || !defender) return;
-  let defenderMorale = 65 + (forces.defLeader?.traits.includes('Clever') ? 5 : 0) + (army.battleAid ?? 0) / 2;
+  // Folk defending their own hearths hold longer than a marching warband
+  let defenderMorale = 72 + (forces.defLeader?.traits.includes('Clever') ? 5 : 0) + (army.battleAid ?? 0) / 2;
   if (entry === 'escalade') defenderMorale += 5; // they hold the wall walk
   if (entry === 'starve') defenderMorale = 30; // weak with hunger
   army.engagement = startEngagement({
@@ -431,8 +433,16 @@ function getUnitStrengthMult(unit: ArmyUnitType, hasSmithy: boolean, weaponTier 
   return (hasSmithy ? base * 1.12 : base) * tierMult;
 }
 
+/** Days of food the defeated keep for their folk after a sack (two seasons). */
+export const PLUNDER_RESERVE_DAYS = 60;
+
+/** Food the victors carry off: three tenths of the stores above the reserve the defeated need to eat. */
+export function plunderFood(food: number, pop: number): number {
+  return Math.floor(Math.max(0, food - pop * FOOD_PER_PERSON_PER_DAY * PLUNDER_RESERVE_DAYS) * 0.3);
+}
+
 /** How much the walls help the defenders, by how the attackers got in. */
-const ENTRY_FORT: Record<EngagementEntry, number> = { field: 1, breach: 1.12, gate: 1.08, escalade: 1.3, starve: 0.85 };
+const ENTRY_FORT: Record<EngagementEntry, number> = { field: 1.1, breach: 1.12, gate: 1.08, escalade: 1.3, starve: 0.85 };
 
 export function getBattleForces(world: WorldState, army: ArmyGroup) {
   const attacker = world.clans[army.clanId];
@@ -629,7 +639,7 @@ function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: Seeded
       effect: 'Defender Morale Broken',
       tone: 'negative',
     });
-    const stealFood = Math.min(defender.stockpile.food, Math.floor(defender.stockpile.food * 0.35 + 12));
+    const stealFood = plunderFood(defender.stockpile.food, getClanPeople(world, defender.id).length);
     const stealGold = Math.min(defender.stockpile.gold, Math.floor(defender.stockpile.gold * 0.4 + 8));
     const stealWood = Math.min(defender.stockpile.wood, 12);
     defender.stockpile.food -= stealFood;

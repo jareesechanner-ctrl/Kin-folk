@@ -65,7 +65,7 @@ export function launchArmy(
   const pairs = ours.flatMap((o) => theirs.map((t) => ({ o, t, d: Math.abs(o.centerR - t.centerR) + Math.abs(o.centerC - t.centerC) })))
     .sort((x, y) => x.d - y.d || x.o.id.localeCompare(y.o.id) || x.t.id.localeCompare(y.t.id))
     .slice(0, 4);
-  const opts = { moverClanId: attacker.id, wade: true };
+  const opts = { moverClanId: attacker.id, wade: true, army: true };
   const route = pairs.find(({ o, t }) => findGridPath(world, o.centerR, o.centerC, t.centerR, t.centerC, opts, true).length > 0);
   if (!route) return null;
   const origin = route.o, target = route.t;
@@ -375,7 +375,7 @@ export function stepArmiesDaily(world: WorldState, rng: SeededRNG) {
     // Longship raiders keep to the water there and back, landing at docks; everyone else marches, fording rivers
     const opts = army.byWater
       ? { moverClanId: army.clanId, mounted, boat: true }
-      : { moverClanId: army.clanId, mounted, wade: true };
+      : { moverClanId: army.clanId, mounted, wade: true, army: true };
     const here = world.grid[Math.round(army.r)]?.[Math.round(army.c)];
     if (here?.terrain === 'marsh') army.morale = Math.max(0, army.morale - 2);
     // Winter in the field, away from their own hearths, wears an army down

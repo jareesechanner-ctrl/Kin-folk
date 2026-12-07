@@ -15,6 +15,8 @@ export interface PathOptions {
   streets?: boolean;
   /** Armies and caravans ford rivers where there is no bridge: slow going, easy over winter ice. Lakes still need boats. */
   wade?: boolean;
+  /** An army: it cannot ford a river where it runs past a rival's wall (the wall walk guards that gap). */
+  army?: boolean;
 }
 
 /** Days per tile to wade a river (summer) and to cross it on the winter ice. */
@@ -73,7 +75,10 @@ function baseMoveCost(world: WorldState, r: number, c: number, opts: PathOptions
   if (isBridge(tile)) return 1;
   if (isDeepWater(tile)) {
     if (opts.boat) return 2;
-    if (opts.wade && tile.terrain === 'river') return world.season === 'Winter' ? ICE_COST : WADE_COST;
+    // Where a river runs past a rival's wall, the wall walk watches the water: no army fords it there
+    if (opts.wade && tile.terrain === 'river' && !(opts.army && riverUnderWalls(world, r, c, opts.moverClanId))) {
+      return world.season === 'Winter' ? ICE_COST : WADE_COST;
+    }
     return Infinity;
   }
   if (tile.terrain === 'river') return 3;
@@ -92,10 +97,22 @@ function baseMoveCost(world: WorldState, r: number, c: number, opts: PathOptions
   return 1;
 }
 
+/** Is this river tile beside a rival's standing wall or gatehouse (a gap in the ring that the wall walk guards)? */
+function riverUnderWalls(world: WorldState, r: number, c: number, moverClanId?: string): boolean {
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      const b = world.grid[r + dr]?.[c + dc]?.building;
+      if (b && b.stage === 'complete' && !b.breached && (b.type === 'wall' || b.type === 'gatehouse') && b.clanId !== moverClanId) return true;
+    }
+  }
+  return false;
+}
+
 function edgeCost(world: WorldState, from: GridPoint, to: GridPoint, opts: PathOptions): number {
   const origin = world.grid[from.r][from.c];
   const target = world.grid[to.r][to.c];
-  const fordable = opts.wade && origin.terrain !== 'lake' && target.terrain !== 'lake';
+  const fordable = opts.wade && origin.terrain !== 'lake' && target.terrain !== 'lake' &&
+    Number.isFinite(baseMoveCost(world, to.r, to.c, opts));
   if (isDeepWater(origin) !== isDeepWater(target) && !fordable) {
     const shore = isDeepWater(origin) ? target : origin;
     const dock = shore.building;
@@ -209,7 +226,7 @@ export function stepAlongGridPath(
 ): { arrived: boolean; blocked: boolean; entered?: TileData } {
   pos.r = Math.round(pos.r);
   pos.c = Math.round(pos.c);
-  const goalKey = [goalR, goalC, opts.moverClanId, opts.boat, opts.mounted, opts.streets, opts.wade].join(':');
+  const goalKey = [goalR, goalC, opts.moverClanId, opts.boat, opts.mounted, opts.streets, opts.wade, opts.army].join(':');
   const next = cache.path?.[0];
   const valid = (point: GridPoint) =>
     Math.abs(pos.r - point.r) + Math.abs(pos.c - point.c) === 1 &&

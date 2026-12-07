@@ -8,7 +8,7 @@
 // of the clan and the season, never by a random draw.
 import { harbourSites } from './water';
 import { STAGE_ORDER } from './constants';
-import { openGateSites, wallRingTiles } from './cityPlan';
+import { openGateSites, wallGaps, wallRingTiles } from './cityPlan';
 import { eraOf, nextEraProblem } from './eras';
 import { capitalsJoined, capitals, wayComponents } from './realmGoal';
 import { getRelation, distanceBetweenClans } from './diplomacy';
@@ -38,6 +38,8 @@ export interface PlanContext {
   capitalName: string;
   hasBlueprint: boolean;
   wallRing: number;
+  /** Open tiles left in the capital's wall line (a ringed town plan). */
+  wallGaps?: number;
   /** Street crossings of the wall ring still without a gatehouse (blueprint towns), or 4 - gatehouses otherwise. */
   openGates: number;
   openGrass: number;
@@ -190,11 +192,14 @@ export function planClanGoals(ctx: PlanContext): PlannedGoal[] {
 
   // Defence: gatehouses on the avenues, then the wall ring (from spare timber only), then towers
   const wantsDefences = ctx.hasTenseNeighbor || t.aggression >= 60 || t.openness <= 38;
-  if ((ctx.tenseOrBorder || t.openness < 45 || wantsDefences) && ctx.stageOrd >= 1) {
+  // A ring that is under way gets finished, gates and all, even once the danger has passed
+  const ringBegun = n('wall') >= 4;
+  if ((ctx.tenseOrBorder || t.openness < 45 || wantsDefences || ringBegun) && ctx.stageOrd >= 1) {
     const tasks: BuildingType[] = [];
-    if (wantsDefences) {
+    if (wantsDefences || ringBegun) {
       if (ctx.openGates > 0) tasks.push('gatehouse');
-      if (n('wall') < ctx.wallRing && stock.wood >= 140) tasks.push('wall');
+      // Close the ring: walls go up while the wall line has gaps (a ring with a hole in it keeps nobody out)
+      if ((ctx.wallGaps ?? (ctx.wallRing - n('wall'))) > 0 && stock.wood >= 60) tasks.push('wall');
       if (ctx.stageOrd >= 2 && n('watchtower') < (ctx.hasTenseNeighbor ? 2 : 1)) tasks.push('watchtower');
     }
     const walls = n('wall') + n('gatehouse');
@@ -348,6 +353,7 @@ export function gatherPlanContext(world: WorldState, clan: Clan, capital: Settle
     capitalName: capital.name,
     hasBlueprint: !!capital.blueprint,
     wallRing: wallRingTiles(world, capital).length,
+    wallGaps: wallGaps(world, capital).length,
     openGates: capital.blueprint ? openGateSites(world, capital, clan.id).length : Math.max(0, 4 - (counts.gatehouse ?? 0)),
     openGrass,
     activeClearings,

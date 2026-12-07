@@ -1,11 +1,11 @@
 import { relationKey } from './diplomacy';
 import { landClaimableBy } from './lifecycle';
 import { eraOf, eraProblem, maxWallTier, updateClanEras } from './eras';
-import { inRingedWallLine, zoningProblem } from './cityPlan';
+import { inRingedWallLine, ringedTownAt, RING_CLEARABLE, zoningProblem } from './cityPlan';
 import { extractionSiteProblem } from './terrainRules';
 import { blocksTileEditing, findGridPath, NEIGHBOURS, tileMoveCost } from './pathfinding';
 import { BUILDINGS, HOUSE_TIERS, ROAD_COSTS, ROAD_ERA, STAGE_ORDER, TERRAIN_INFO, WALL_TIERS } from './constants';
-import { addEvent, getSettlementPeople, nextId } from './people';
+import { addEvent, countClanHousing, getClanPeople, getSettlementPeople, nextId } from './people';
 import { clearForBuilding } from './forest';
 import { dockSiteOk } from './water';
 import {
@@ -78,9 +78,11 @@ export function canPlaceBuilding(
   if (world.fair && world.fair.r === r && world.fair.c === c) return { ok: false, reason: 'The fair ground belongs to every clan' };
   // A gatehouse may replace the town's own avenue road where it meets the wall ring
   const gateOnRoad = type === 'gatehouse' && tile.building?.type === 'road' && tile.building.clanId === clanId;
-  // ...and a wall may take over the clan's own farm or tower that was left standing in a ringed town's wall line
-  const wallOverPlot = type === 'wall' && tile.building?.clanId === clanId &&
-    (tile.building.type === 'farm' || tile.building.type === 'watchtower') && inRingedWallLine(world, tile);
+  // ...and a wall may take over the clan's own field, camp or tower left standing in a ringed town's wall line
+  // (a cottage there too, when the clan has beds to spare for the family: they move to another home)
+  const wallOverPlot = type === 'wall' && tile.building?.clanId === clanId && inRingedWallLine(world, tile) &&
+    (RING_CLEARABLE.has(tile.building.type) || (tile.building.type === 'house' && tile.building.stage === 'complete' &&
+      countClanHousing(world, clanId) - HOUSE_TIERS[tile.building.houseTier ?? 2].beds >= getClanPeople(world, clanId).length + 2));
   if (tile.building && !gateOnRoad && !wallOverPlot) return { ok: false, reason: 'Tile already occupied by a building' };
 
   // Open borders (a land pact or Blood Pact) let a clan carry its road across the other's land
@@ -123,6 +125,11 @@ export function canPlaceBuilding(
       bestDist = d;
       nearest = s;
     }
+  }
+  // A wall or gate on a town's own wall line answers to that town, even where a hamlet sits nearer
+  if (type === 'wall' || type === 'gatehouse') {
+    const ringed = ringedTownAt(world, clanId, r, c, type === 'gatehouse');
+    if (ringed) nearest = ringed;
   }
 
   if (!ignoreStageLock && STAGE_ORDER[nearest.stage] < STAGE_ORDER[spec.unlockStage]) {

@@ -1,7 +1,7 @@
 import { clanDocks, dockSiteOk, fishingWaterBeside, HARBOUR_REACH, townHasWater } from './water';
 import { hasFoodSurplus } from './growth';
-import { FOLK_PER_TOWN, foundingStreets, HAMLET_REACH, HAMLET_SPACING, MAX_TOWNS, MIN_TOWN_SPACING, ringOf, spacedFromTowns, TOWN_REACH, wallRingTiles } from './cityPlan';
-import { findGridPath } from './pathfinding';
+import { FOLK_PER_TOWN, foundingStreets, HAMLET_REACH, HAMLET_SPACING, MAX_TOWNS, MIN_TOWN_SPACING, RINGED_TEMPLATES, ringOf, spacedFromTowns, TOWN_REACH, wallRingTiles } from './cityPlan';
+import { findGridPath, NEIGHBOURS } from './pathfinding';
 import {
   canAffordBuilding,
   canPlaceBuilding,
@@ -453,6 +453,10 @@ function findBuildSpot(
         const distFromHome = Math.hypot(dr, dc);
         if (distFromHome >= 1.8 && distFromHome <= 3.6) score += 8;
         score += Math.max(0, 12 - minRivalD);
+      }
+      // A wall goes into a gap of the ring, next to wall already standing, so the ring closes
+      if (type === 'wall' && settlement.blueprint && RINGED_TEMPLATES.has(settlement.blueprint.template) && zone === 'W') {
+        score += 10 + NEIGHBOURS.filter(([a, b]) => ['wall', 'gatehouse'].includes(world.grid[r + a]?.[c + b]?.building?.type ?? '')).length * 4;
       }
       if (BUILDINGS[type].housing > 0 && tile.terrain === 'grassland') score += 3;
       candidates.push({ r, c, score: score + rng.next() * 2 });

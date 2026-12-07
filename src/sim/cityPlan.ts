@@ -84,7 +84,9 @@ export function governingTown(world: WorldState, clanId: string, r: number, c: n
 
 /** Why the town plan forbids this building here, or null when it fits the plan. */
 export function zoningProblem(world: WorldState, r: number, c: number, type: BuildingType, clanId: string): string | null {
-  const town = governingTown(world, clanId, r, c);
+  // A wall or gate on a ringed town's wall line follows that town's plan, wherever a hamlet's plan overlaps it
+  const ringTown = type === 'wall' || type === 'gatehouse' ? ringedTownAt(world, clanId, r, c, type === 'gatehouse') : null;
+  const town = ringTown ?? governingTown(world, clanId, r, c);
   if (!town) return null;
   const ring = ringOf(town, r, c);
   if (ring > TOWN_REACH) return 'Too far from the town';
@@ -201,10 +203,17 @@ export function isGateSite(world: WorldState, town: Pick<Settlement, 'centerR' |
   return false;
 }
 
-/** Whether a tile lies in the wall line of a town whose blueprint rings it with walls. */
+/** The clan's town whose blueprint rings it with walls and whose wall line (or, with `gates`, a gate in it) runs through this tile. */
+export function ringedTownAt(world: WorldState, clanId: string, r: number, c: number, gates = false): Settlement | null {
+  return Object.values(world.settlements).find((s) => s.clanId === clanId && !!s.blueprint &&
+    RINGED_TEMPLATES.has(s.blueprint.template) && (zoneAt(s, r, c) === 'W' ||
+      (gates && zoneAt(s, r, c) === 'R' && isGateSite(world, s, world.grid[r][c], clanId)))) ?? null;
+}
+
+/** Whether a tile lies in the wall line of a town (of the building's clan) whose blueprint rings it with walls. */
 export function inRingedWallLine(world: WorldState, tile: TileData): boolean {
-  const town = world.settlements[tile.building?.settlementId ?? tile.settlementId ?? ''];
-  return !!town?.blueprint && RINGED_TEMPLATES.has(town.blueprint.template) && zoneAt(town, tile.r, tile.c) === 'W';
+  const clanId = tile.building?.clanId ?? world.settlements[tile.settlementId ?? '']?.clanId;
+  return !!clanId && !!ringedTownAt(world, clanId, tile.r, tile.c);
 }
 
 /** Gate sites of the town that don't have a gatehouse yet. */
@@ -256,6 +265,25 @@ export function wallRingTiles(world: WorldState, s: Pick<Settlement, 'centerR' |
   for (let i = R - 1; i >= -R; i--) out.push(world.grid[s.centerR + R]?.[s.centerC + i]);
   for (let i = R - 1; i > -R; i--) out.push(world.grid[s.centerR + i]?.[s.centerC - R]);
   return out.filter((t) => !!t && TERRAIN_INFO[t.terrain].buildable && t.terrain !== 'mountains' && !WATER.has(t.terrain));
+}
+
+/** Stand-ins a wall may replace on the ring line: fields, camps and towers left there from before the ring. */
+export const RING_CLEARABLE = new Set<BuildingType>(['farm', 'watchtower', 'lumber_camp']);
+
+/**
+ * Tiles of a ringed town's wall line still open: no wall, gatehouse, or road waiting for its gatehouse, and not
+ * on a rival's land. An empty tile, or a field, camp, tower or cottage in the line, is a gap the builders can close.
+ */
+export function wallGaps(world: WorldState, town: Settlement): TileData[] {
+  if (town.blueprint && !RINGED_TEMPLATES.has(town.blueprint.template)) return [];
+  return wallRingTiles(world, town).filter((t) => {
+    if (t.ownerClanId && t.ownerClanId !== town.clanId) return false;
+    const b = t.building;
+    if (!b) return true;
+    if (b.clanId !== town.clanId) return false;
+    // A cottage on the line comes down once the clan has beds to spare (see canPlaceBuilding)
+    return RING_CLEARABLE.has(b.type) || b.type === 'house';
+  });
 }
 
 /**

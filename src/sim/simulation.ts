@@ -24,6 +24,7 @@ import { SeededRNG } from './rng';
 import { WorldState } from './types';
 import { ensureUtilityFields } from './utilityAi';
 import { collapseClan, stepArmiesDaily } from './war';
+import { stepFairSeasonal } from './fair';
 
 export function hydrateWorldState(world: WorldState): WorldState {
   if (!world.storySeed) world.storySeed = 'iron_valley';
@@ -147,6 +148,7 @@ export function stepSeason(world: WorldState, rng: SeededRNG) {
   updateTerritory(world);
   syncEcologyEntities(world, rng);
   stepStoryBeats(world, rng);
+  stepFairSeasonal(world);
   stepLandSuccession(world);
   stepLandDisputesSeasonal(world, rng);
   if (world.season === 'Spring') writeYearlyReflections(world);

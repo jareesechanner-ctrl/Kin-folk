@@ -1,5 +1,6 @@
 import { hasFoodSurplus } from './growth';
-import { foundingStreets, MAX_TOWN_SPACING, MIN_TOWN_SPACING, ringOf, spacedFromTowns, TOWN_REACH, wallRingTiles } from './cityPlan';
+import { FOLK_PER_TOWN, foundingStreets, HAMLET_REACH, HAMLET_SPACING, MAX_TOWNS, MIN_TOWN_SPACING, ringOf, spacedFromTowns, TOWN_REACH, wallRingTiles } from './cityPlan';
+import { findGridPath } from './pathfinding';
 import {
   canAffordBuilding,
   canPlaceBuilding,
@@ -17,7 +18,7 @@ import { chooseBlueprint, homeZone, zoneAt } from './townBlueprints';
 import { raiseLandDispute } from './landDisputes';
 import { bedsShortFor, buildQueue, planClan } from './clanPlanner';
 import { landClaimableBy, vacantTownSites } from './lifecycle';
-import { BUILDINGS, SETTLEMENT_NAMES, STAGE_ORDER, TERRAIN_INFO } from './constants';
+import { BUILDINGS, SEASONS, SETTLEMENT_NAMES, STAGE_ORDER, TERRAIN_INFO } from './constants';
 import { declareWar, distanceBetweenClans, getRelation } from './diplomacy';
 import { dispatchTradeCaravan } from './ecology';
 import { addEvent, countClanHousing, getClanPeople, nextId } from './people';
@@ -176,10 +177,13 @@ export function evaluateClanAi(world: WorldState, clan: Clan, rng: SeededRNG) {
 
   // Expansion: Found second settlement if crowded or resource-starved + ambitious
   // ...and only while its farms feed everyone with food to spare
+  // A growing clan spreads out over the countryside: one town for every FOLK_PER_TOWN folk, a hamlet a year at most
   const needsIronOutpost = clan.stockpile.iron < 6 && t.ambition >= 55;
-  if ((crowded || needsIronOutpost) && t.ambition >= 55 && settlements.length < 2 && pop >= 17 && clan.stockpile.wood >= 28 &&
-      hasFoodSurplus(clan, pop)) {
-    tryFoundOutpost(world, clan, capital, rng);
+  const maxTowns = Math.min(MAX_TOWNS, 1 + Math.floor(pop / FOLK_PER_TOWN));
+  const landHungry = crowded || pop >= FOLK_PER_TOWN * settlements.length || needsIronOutpost;
+  if (landHungry && t.ambition >= 30 && settlements.length < maxTowns && pop >= 17 && clan.stockpile.wood >= 28 &&
+      hasFoodSurplus(clan, pop) && (clan.lastHamletYear ?? -99) < world.year) {
+    if (tryFoundOutpost(world, clan, capital, rng)) clan.lastHamletYear = world.year;
   }
 
   // Military launches (wars or raids)
@@ -357,9 +361,14 @@ export function executeSelfBuild(
     }
   }
 
+  // Homes, fields and work camps go up in each of the clan's towns in turn; halls, walls and works at the capital
+  const ownTowns = Object.values(world.settlements).filter((s) => s.clanId === clan.id).sort((a, b) => a.id.localeCompare(b.id));
+  const turn = ownTowns[(world.year * 4 + SEASONS.indexOf(world.season)) % Math.max(1, ownTowns.length)] ?? capital;
   for (const bType of desiredQueue) {
     if (!canAffordBuilding(clan, bType)) continue;
-    const spot = findBuildSpot(world, capital, bType, clan.id, rng, hasTenseNeighbor);
+    const local = SPREAD_BUILDINGS.includes(bType) && turn.id !== capital.id
+      ? findBuildSpot(world, turn, bType, clan.id, rng, hasTenseNeighbor) : null;
+    const spot = local ?? findBuildSpot(world, capital, bType, clan.id, rng, hasTenseNeighbor);
     if (spot) {
       placeBuilding(world, spot.r, spot.c, bType, clan.id);
       return;
@@ -393,6 +402,9 @@ export function executeSelfBuild(
     }
   }
 }
+
+/** Buildings every town of a clan needs, raised in its hamlets as well as at the capital. */
+const SPREAD_BUILDINGS: BuildingType[] = ['house', 'farm', 'lumber_camp', 'mine', 'quarry', 'road', 'healer_hut', 'granary'];
 
 function findBuildSpot(
   world: WorldState,
@@ -456,12 +468,26 @@ function tryFoundOutpost(
   let bestScore = forced ? Infinity : -999;
 
   const seeksMountain = clan.stockpile.iron < 8 || clan.stockpile.stone < 16;
+  const own = Object.values(world.settlements).filter((s) => s.clanId === clan.id);
+  const rivals = Object.values(world.settlements).filter((s) => s.clanId !== clan.id && world.clans[s.clanId]?.alive);
+  const sites: { r: number; c: number; score: number }[] = [];
   for (let r = 2; r < world.gridSize - 2 && !forced; r++) {
     for (let c = 2; c < world.gridSize - 2; c++) {
       const tile = world.grid[r][c];
-      if (tile.ownerClanId || tile.building || !TERRAIN_INFO[tile.terrain].passable) continue;
-      const dist = Math.hypot(r - capital.centerR, c - capital.centerC);
-      if (dist < MIN_TOWN_SPACING || dist > MAX_TOWN_SPACING || !spacedFromTowns(world, r, c)) continue;
+      if ((tile.ownerClanId && tile.ownerClanId !== clan.id) || tile.building || !TERRAIN_INFO[tile.terrain].passable ||
+          !TERRAIN_INFO[tile.terrain].buildable) continue;
+      // Near enough to the clan's own towns to be supplied, far enough apart to farm, and well clear of rivals
+      const dist = Math.min(...own.map((s) => Math.hypot(r - s.centerR, c - s.centerC)));
+      if (dist > HAMLET_REACH || !spacedFromTowns(world, r, c, HAMLET_SPACING)) continue;
+      if (rivals.some((s) => Math.hypot(r - s.centerR, c - s.centerC) < MIN_TOWN_SPACING * 0.75)) continue;
+      // Open, unclaimed country round the site draws settlers out to the empty parts of the map
+      // ...but not into the deep woods, where the wolves and bears den
+      let open = 0, woods = 0;
+      for (let dr = -3; dr <= 3; dr++) for (let dc = -3; dc <= 3; dc++) {
+        const t2 = world.grid[r + dr]?.[c + dc];
+        if (t2 && !t2.ownerClanId && TERRAIN_INFO[t2.terrain].passable) open++;
+        if (t2?.terrain === 'forest' && Math.abs(dr) <= 2 && Math.abs(dc) <= 2) woods++;
+      }
       let nearMountainBonus = 0;
       if (seeksMountain) {
         for (let dr = -4; dr <= 4; dr++) {
@@ -476,12 +502,20 @@ function tryFoundOutpost(
         (tile.terrain === clan.homeTerrain ? 8 : 0) +
         (tile.terrain === 'grassland' ? 5 : 0) +
         nearMountainBonus +
-        (tile.resource ? 4 : 0) -
+        (tile.resource ? 4 : 0) +
+        open * 0.35 -
+        woods * 0.9 -
         dist * 0.4;
-      if (score > bestScore) {
-        bestScore = score;
-        bestTile = { r, c };
-      }
+      sites.push({ r, c, score });
+    }
+  }
+  // The best site the settlers can walk to from the capital (fording rivers if they must)
+  sites.sort((a, b) => b.score - a.score || a.r - b.r || a.c - b.c);
+  for (const s of sites.slice(0, 6)) {
+    if (findGridPath(world, capital.centerR, capital.centerC, s.r, s.c, { moverClanId: clan.id, wade: true }, true).length > 0) {
+      bestTile = { r: s.r, c: s.c };
+      bestScore = s.score;
+      break;
     }
   }
 

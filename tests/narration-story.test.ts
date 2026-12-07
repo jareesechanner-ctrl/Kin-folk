@@ -29,7 +29,7 @@ test('reflections and LLM lines are validated against the strict schema', () => 
   assert.equal(parseEventLine({ line: 'word '.repeat(30) }), null);
 });
 
-test('each story fires its early and mid beat exactly once', () => {
+test('each story plays out in four chapters, each once, and every chapter is told', () => {
   const w = createInitialWorld('beats', 'long_winter');
   const rng = new SeededRNG(1);
   w.season = 'Summer';
@@ -39,7 +39,14 @@ test('each story fires its early and mid beat exactly once', () => {
   assert.deepEqual(w.storyBeats, ['long_winter:early']);
   w.year = 12;
   stepStoryBeats(w, rng);
-  assert.deepEqual(w.storyBeats, ['long_winter:early', 'long_winter:mid']);
+  assert.deepEqual(w.storyBeats, ['long_winter:early', 'long_winter:turn', 'long_winter:mid']);
+  w.year = 20;
+  stepStoryBeats(w, rng);
+  stepStoryBeats(w, rng);
+  assert.deepEqual(w.storyBeats, ['long_winter:early', 'long_winter:turn', 'long_winter:mid', 'long_winter:finale']);
+  // The story banner reads one told chapter for each, in order
+  assert.deepEqual(w.storyLog?.map((ch) => ch.phase), ['early', 'turn', 'mid', 'finale']);
+  assert.ok(w.storyLog?.every((ch) => ch.title && ch.text));
 });
 
 test('expedition choice follows temperament: pious clans claim relics, aggressive ones raid', () => {

@@ -57,9 +57,16 @@ export function launchArmy(
   if (!attacker.alive || !targetClan.alive) return null;
   if (world.armies.filter((a) => a.clanId === attacker.id).length >= 2) return null;
 
-  const origin = Object.values(world.settlements).find((s) => s.clanId === attacker.id);
-  const target = Object.values(world.settlements).find((s) => s.clanId === targetClan.id);
-  if (!origin || !target) return null;
+  // March from the nearest of our towns on the nearest of theirs that an army can actually reach
+  const ours = Object.values(world.settlements).filter((s) => s.clanId === attacker.id);
+  const theirs = Object.values(world.settlements).filter((s) => s.clanId === targetClan.id);
+  const pairs = ours.flatMap((o) => theirs.map((t) => ({ o, t, d: Math.abs(o.centerR - t.centerR) + Math.abs(o.centerC - t.centerC) })))
+    .sort((x, y) => x.d - y.d || x.o.id.localeCompare(y.o.id) || x.t.id.localeCompare(y.t.id))
+    .slice(0, 4);
+  const opts = { moverClanId: attacker.id, wade: true };
+  const route = pairs.find(({ o, t }) => findGridPath(world, o.centerR, o.centerC, t.centerR, t.centerC, opts, true).length > 0);
+  if (!route) return null;
+  const origin = route.o, target = route.t;
 
   const deployed = new Set(world.armies.flatMap(a => a.warriorIds));
   const adults = getClanPeople(world, attacker.id).filter(
@@ -349,7 +356,7 @@ export function stepArmiesDaily(world: WorldState, rng: SeededRNG) {
     const target = world.settlements[army.targetSettlementId];
     if (army.state !== 'returning' && target?.clanId !== army.targetClanId) recallArmy(world, army);
     const mounted = army.unitType === 'Mounted Riders';
-    const opts = { moverClanId: army.clanId, mounted };
+    const opts = { moverClanId: army.clanId, mounted, wade: true };
     const here = world.grid[Math.round(army.r)]?.[Math.round(army.c)];
     if (here?.terrain === 'marsh') army.morale = Math.max(0, army.morale - 2);
     army.watchtowerHits = collectWatchtowerVolleys(world, army);
@@ -651,13 +658,15 @@ function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: Seeded
     lootSummary = `Seized ${Math.round(stealFood)} food, ${Math.round(stealWood)} wood, ${Math.round(stealGold)} gold`;
     territoryConsequence = `Outskirts of ${target.name} plundered by ${attacker.name}`;
 
-    // Annexation by conquest: a won siege, or a decisive won battle, takes the town; a clan's last town falls
-    // only to a war fought for conquest
+    // Annexation by conquest: a won siege, or a decisive won battle, takes the town, but only in a war fought for
+    // land (a border claim, vassalage or conquest); raids and wars to humble a rival sack the town instead. A clan's
+    // last town falls only to a war fought for conquest
+    const forLand = !!goal && ['border', 'subjugate', 'conquest'].includes(goal.kind);
     const defSetPop = getClanPeople(world, defender.id).filter((p) => p.settlementId === target.id).length;
     const decisive = !!eng && sideMorale(eng, 'attacker') >= 55 &&
       defCasualties.length >= Math.max(2, startCount('defender') * 0.4);
     const lastTown = !Object.values(world.settlements).some((s) => s.clanId === defender.id && s.id !== target.id);
-    const shouldAnnex = (battleType === 'siege' || (battleType === 'battle' && (defSetPop <= 5 || decisive))) &&
+    const shouldAnnex = forLand && (battleType === 'siege' || (battleType === 'battle' && (defSetPop <= 5 || decisive))) &&
       (!lastTown || goalAllowsConquest(goal, world));
 
     if (shouldAnnex) {

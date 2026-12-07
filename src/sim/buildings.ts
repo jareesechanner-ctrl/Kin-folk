@@ -74,6 +74,7 @@ export function canPlaceBuilding(
   if (!tile) return { ok: false, reason: 'Out of bounds' };
   const tInfo = TERRAIN_INFO[tile.terrain];
   if (!tInfo.buildable) return { ok: false, reason: `Cannot build on ${tInfo.label}` };
+  if (world.fair && world.fair.r === r && world.fair.c === c) return { ok: false, reason: 'The fair ground belongs to every clan' };
   // A gatehouse may replace the town's own avenue road where it meets the wall ring
   const gateOnRoad = type === 'gatehouse' && tile.building?.type === 'road' && tile.building.clanId === clanId;
   // ...and a wall may take over the clan's own farm or tower that was left standing in a ringed town's wall line
@@ -488,6 +489,8 @@ export function updateTerritory(world: WorldState) {
     for (let c = 0; c < world.gridSize; c++) {
       const tile = world.grid[r][c];
       if (tile.ownerClanId || tile.terrain === 'lake') continue;
+      // The fair ground is common land
+      if (world.fair && world.fair.r === r && world.fair.c === c) continue;
       // Land in its grace season after a clan died goes to no one but the heir
       if (tile.landState === 'abandoned') {
         const heir = tile.heirClanId ? world.clans[tile.heirClanId] : null;

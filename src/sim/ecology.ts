@@ -12,6 +12,11 @@ import {
   WorldState,
 } from './types';
 
+/** Days between beast-ambush notices for one clan. */
+const BEAST_NOTICE_DAYS = 90;
+/** Days a predator rests after a kill before it hunts people again. */
+export const PREDATOR_SATED_DAYS = 30;
+
 function clamp(v: number, min: number, max: number) {
   return Math.max(min, Math.min(max, v));
 }
@@ -330,7 +335,8 @@ export function stepEcologyDaily(world: WorldState, rng: SeededRNG) {
 
     // C. Forest Predators (wolf / bear): patrol forest territory, stalk & attack encroaching woodcutters/workers
     if (cr.role === 'predator') {
-      const targetPerson = livingPeople
+      const hungry = (cr.satedUntil ?? -1) <= world.totalDays;
+      const targetPerson = !hungry ? undefined : livingPeople
         .filter((p) => {
           const pTile = world.grid[Math.round(p.pos.r)]?.[Math.round(p.pos.c)];
           const inForestZone = pTile?.terrain === 'forest' || Math.hypot(p.pos.r - cr.homeR, p.pos.c - cr.homeC) <= 2.4;
@@ -359,6 +365,8 @@ export function stepEcologyDaily(world: WorldState, rng: SeededRNG) {
             applyMoodlet(targetPerson, world, 'Beast Slayer', 12, 16, `Slew a ${beastName}`);
             addEcologyMemory(targetPerson, world, 8, ['predator', 'combat', cr.kind], `Fought off and slew a ${beastName} in the woods.`);
             targetPerson.history.push(`Slew an encroaching ${beastName} (Y${world.year}).`);
+            // Wolves are culled every week in the timberlands: only bears, direwolves and a hunter's milestones make the chronicle
+            if (cr.kind === 'wolf' && ![1, 5, 10, 20].includes(targetPerson.kills)) continue;
             addEvent(world, {
               category: 'life',
               title: `${targetPerson.name} slays ${beastName}`,
@@ -372,6 +380,7 @@ export function stepEcologyDaily(world: WorldState, rng: SeededRNG) {
           }
 
           const dmg = cr.kind === 'direwolf' ? 26 : cr.kind === 'bear' ? 20 : 12;
+          const clan0 = world.clans[targetPerson.clanId];
           targetPerson.health = Math.max(0, targetPerson.health - dmg);
           targetPerson.currentAction = `Fleeing ${beastName}`;
           applyMoodlet(targetPerson, world, 'Predator Wound', -15, 14, `Mauled by a ${beastName}`);
@@ -385,6 +394,8 @@ export function stepEcologyDaily(world: WorldState, rng: SeededRNG) {
           }
           if (targetPerson.health <= 0) {
             killPerson(world, targetPerson, `a ${beastName} attack`);
+            // A beast that has fed goes back to its den for a month
+            cr.satedUntil = world.totalDays + PREDATOR_SATED_DAYS;
             addEvent(world, {
               category: 'life',
               title: `${targetPerson.name} slain by ${beastName}`,
@@ -394,7 +405,9 @@ export function stepEcologyDaily(world: WorldState, rng: SeededRNG) {
               r: Math.round(cr.r),
               c: Math.round(cr.c),
             });
-          } else if (rng.chance(0.45)) {
+          } else if (rng.chance(0.45) && clan0 && (clan0.lastBeastNoticeDay ?? -999) <= world.totalDays - BEAST_NOTICE_DAYS) {
+            // One warning a season per clan: the danger is news, the tenth ambush is not
+            clan0.lastBeastNoticeDay = world.totalDays;
             addEvent(world, {
               category: 'life',
               title: `${beastName[0].toUpperCase() + beastName.slice(1)} stalks workers`,
@@ -529,6 +542,7 @@ export function dispatchTradeCaravan(
   const landPath = findGridPath(world, fromCap.centerR, fromCap.centerC, toCap.centerR, toCap.centerC, {
     moverClanId: fromClan.id,
     streets: true,
+    wade: true,
   });
 
   const useWater = boatPath.length > 0 && (landPath.length === 0 || fromClan.culture.wayOfLife === 'Seafarers');
@@ -588,6 +602,7 @@ function stepCaravansDaily(world: WorldState) {
           moverClanId: c.clanId,
           boat: c.kind === 'longship',
           streets: c.kind !== 'longship',
+          wade: c.kind !== 'longship',
         });
         if (c.path.length > 0) remaining.push(c);
       }

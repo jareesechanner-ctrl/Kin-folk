@@ -1,3 +1,4 @@
+import { DAYS_PER_YEAR } from './constants';
 import { findGridPath } from './pathfinding';
 import { chooseWarGoal, SPENT_FIGHTERS } from './warGoals';
 import { checkBreakaways } from './realm';
@@ -11,6 +12,9 @@ import {
   OpinionReason,
   WorldState,
 } from './types';
+
+/** Days a clan rests after a war ends before it starts a new rivalry war (two years). */
+export const WAR_REST_DAYS = DAYS_PER_YEAR * 2;
 
 export function relationKey(a: string, b: string): string {
   return a < b ? `${a}|${b}` : `${b}|${a}`;
@@ -397,6 +401,9 @@ export function makePeace(
   const clanA = world.clans[clanAId];
   const clanB = world.clans[clanBId];
   if (!clanA || !clanB) return;
+  // Both sides bury their dead and rebuild before either picks a new fight
+  clanA.lastWarEndDay = world.totalDays;
+  clanB.lastWarEndDay = world.totalDays;
 
   rel.state = 'tense';
   rel.warGoal = undefined;
@@ -457,7 +464,7 @@ function dispatchTrader(world: WorldState, from: Clan, to: Clan) {
     if (tile.building?.clanId === to.id && tile.building.stage === 'complete' &&
         (tile.building.type === 'market' || tile.building.type === 'docks')) destinations.unshift(tile);
   }
-  const opts = { moverClanId: from.id, boat: true };
+  const opts = { moverClanId: from.id, boat: true, wade: true };
   const destination = destinations.find(point =>
     (trader.pos.r === point.r && trader.pos.c === point.c) ||
     findGridPath(world, trader.pos.r, trader.pos.c, point.r, point.c, opts).length > 0);
@@ -502,6 +509,14 @@ export function stepDiplomacySeasonal(world: WorldState, rng: SeededRNG) {
         adjustRelationReason(rel, 'Shared border friction', -10, true);
       } else {
         removeReason(rel, 'Shared border friction');
+      }
+
+      // 2b. Priests on both sides preach peace: grudges cool while the two are not at war
+      const priests = getClanPeople(world, a.id).concat(getClanPeople(world, b.id)).filter((p) => p.job === 'priest').length;
+      if (priests > 0 && rel.state !== 'war' && rel.state !== 'blood_feud') {
+        adjustRelationReason(rel, 'Priests preach peace', Math.min(12, priests * 3), true);
+      } else {
+        removeReason(rel, 'Priests preach peace');
       }
 
       // 3. Process active treaties & tribute
@@ -629,7 +644,10 @@ export function stepDiplomacySeasonal(world: WorldState, rng: SeededRNG) {
         // A clan bled thin, or far weaker than its rival, swallows its pride rather than start a war it can't fight
         const fit = (id: string) => getClanPeople(world, id).filter((p) => p.age >= 16 && p.age <= 55).length;
         const canFight = fit(initiator.id) >= SPENT_FIGHTERS && fit(initiator.id) >= fit(target.id) * 0.6;
-        if (!honestLock && canBreak && canFight && rel.opinion <= -32 && rng.chance(0.28 + (leaderHot ? 0.18 : 0))) {
+        // ...and a clan rests after a war, and never makes war on its own vassal or overlord
+        const rested = world.totalDays - (initiator.lastWarEndDay ?? -Infinity) >= WAR_REST_DAYS;
+        const sworn = target.vassalOfClanId === initiator.id || initiator.vassalOfClanId === target.id;
+        if (!honestLock && canBreak && canFight && rested && !sworn && rel.opinion <= -32 && rng.chance(0.28 + (leaderHot ? 0.18 : 0))) {
           declareWar(world, initiator.id, target.id, 'Rivalry & territorial ambition');
         } else if (rng.chance(0.32)) {
           adjustRelationReason(rel, 'Diplomatic insult', -14);

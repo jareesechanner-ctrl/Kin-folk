@@ -16,6 +16,15 @@ export const StoryBanner: React.FC<{ world: WorldState; compact?: boolean }> = (
           <span className="font-sans font-normal text-stone-500"> · {story.subtitle}</span>
         </div>
         {!compact && <p className="text-[11px] leading-snug text-stone-700">{story.summary}</p>}
+        {!compact && (world.storyLog?.length ?? 0) > 0 && (
+          <ol className="pt-1 space-y-0.5" aria-label="Story so far">
+            {world.storyLog!.map((ch, i) => (
+              <li key={`${ch.year}-${ch.phase}`} className="text-[11px] leading-snug text-stone-700">
+                <span className="font-semibold text-amber-900">Ch. {i + 1} · Y{ch.year} · {ch.title}.</span> {ch.text}
+              </li>
+            ))}
+          </ol>
+        )}
       </div>
     </div>
   );

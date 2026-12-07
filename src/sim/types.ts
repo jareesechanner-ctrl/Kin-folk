@@ -307,6 +307,8 @@ export interface Person {
   };
   retreatTo?: { r: number; c: number };
   tradeTrip?: { r: number; c: number; partnerClanId: string; originClanId: string };
+  /** On the way to the Crossroads Fair with the clan's wares. */
+  fairTrip?: { r: number; c: number; season: number };
   /** On an expedition: where the party is heading now (the site, then home). */
   expedition?: { id: string; r: number; c: number };
   displacedFromClanId?: string;
@@ -414,6 +416,8 @@ export interface YearlyClanStat {
 
 export interface Clan {
   id: string;
+  /** Last day a beast ambush on this clan's workers made the chronicle (one notice a season). */
+  lastBeastNoticeDay?: number;
   name: string;
   color: string;
   emblem: EmblemId;
@@ -448,6 +452,10 @@ export interface Clan {
   lastStoneBuyYear?: number;
   /** Day the clan last sold surplus timber and grain at market. */
   lastSurplusSaleSeason?: number;
+  /** Year the clan last founded a hamlet (one a year at most). */
+  lastHamletYear?: number;
+  /** Day the clan's last war ended (it rests before starting another). */
+  lastWarEndDay?: number;
   /** Day the clan fell to two or fewer people (or no adults); it dissolves if this lasts two years. */
   unviableSince?: number;
   /** The leader's latest yearly reflection. */
@@ -868,6 +876,8 @@ export interface CreatureEntity {
   farmTileKey?: string;
   /** Rare visitors (gryphon, direwolf) move on after this day. */
   leaveDay?: number;
+  /** A predator that has made a kill rests until this day before it hunts people again. */
+  satedUntil?: number;
 }
 
 export interface CaravanEntity {
@@ -886,6 +896,20 @@ export interface CaravanEntity {
   path?: { r: number; c: number }[];
   returning?: boolean;
   progress?: number;
+}
+
+export interface FairState {
+  r: number;
+  c: number;
+  name: string;
+  foundedYear: number;
+  /** Goods left at the fair by sellers, there for the next buyer. */
+  pool: Partial<Record<Exclude<ResourceType, 'gold'>, number>>;
+  /** Season number (year * 4 + season) and the clans whose traders came, for this season's fair. */
+  season: number;
+  visitors: string[];
+  /** Fairs held with two clans or more. */
+  held: number;
 }
 
 export interface WorldState {
@@ -910,6 +934,10 @@ export interface WorldState {
   relicSites?: RelicSite[];
   /** Story beats that have already fired (each once per world). */
   storyBeats?: string[];
+  /** The story's chapters so far, in order: shown in the story banner. */
+  storyLog?: { year: number; phase: string; title: string; text: string }[];
+  /** The Crossroads Fair: a neutral market where the clans' traders meet each season. */
+  fair?: FairState;
   /** Hand-laid starting map, when the story has one. */
   baseMap?: import('./baseMaps').BaseMapId;
   landDisputes?: LandDispute[];

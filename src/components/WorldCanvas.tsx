@@ -9,10 +9,6 @@ import {
   Maximize2,
 } from 'lucide-react';
 import {
-  TILE_ANIM_URIS,
-  TILE_DATA_URIS,
-} from '../engine/tileAssets.js';
-import {
   drawStitchPerson,
   drawStitchRider,
   drawForestStage,
@@ -298,8 +294,12 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
     callbacksRef.current.onZoomChange?.(Math.round(newZ * 100));
   }, [zoomTrigger]);
 
-  // Preload all 256 pixel-art tiles & animations once
+  // Preload all 256 pixel-art tiles & animations once. The 2 MB of tile art is its own chunk, fetched after the
+  // page has opened; the map draws its fallback art for the moment until it arrives.
   useEffect(() => {
+    let cancelled = false;
+    import('../engine/tileAssets.js').then(({ TILE_DATA_URIS, TILE_ANIM_URIS }) => {
+    if (cancelled) return;
     for (const [tid, uri] of Object.entries(TILE_DATA_URIS)) {
       if (!imageCacheRef.current[tid]) {
         const img = new Image();
@@ -316,6 +316,8 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         });
       }
     }
+    });
+    return () => { cancelled = true; };
   }, []);
 
   // Snapshot PNG export (captured cleanly on next painted frame)
@@ -1454,6 +1456,9 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             for (let i = 0; i < 7; i++) ctx.fillRect(ox + 30 + tileNoise(r, c, i) * 68, oy + 80 + tileNoise(r, c, i + 4) * 30, 5, 3);
             ctx.restore();
           }
+
+          // The Crossroads Fair: common ground with the market stalls from the Stitch buildings sheet
+          if (!tile.building && w.fair && w.fair.r === r && w.fair.c === c) drawStitchTile(ctx, ['buildings', 'market'], ox, oy);
 
           // Draw Building on top of terrain with 4 distinct isometric construction stages
           if (tile.building) {

@@ -1,7 +1,7 @@
 import { ERA_NAMES, eraOf, nextEraProblem } from '../sim/eras';
 import { StoryBanner } from './StoryBanner';
 import { tileMoveCost } from '../sim/pathfinding';
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { Axe, Eye, EyeOff, Heart, Shield, Sparkles, Swords, X } from 'lucide-react';
 import { canUpgradeWall } from '../sim/buildings';
 import { BUILDINGS, RESOURCE_INFO, TERRAIN_INFO, WALL_TIERS, WEAPON_TIERS } from '../sim/constants';
@@ -10,7 +10,10 @@ import { countClanHousing, getClanPeople } from '../sim/people';
 import { LandDisputePath, SelectionTarget, WorldState } from '../sim/types';
 import { scoreDispute } from '../sim/landDisputes';
 import { ClanEmblem, PersonPortrait } from './ClanEmblem';
-import { ClanReservesBarChart, ClanTrendsChart } from './ClanTrendsChart';
+// The charting library loads only when a clan's charts are first opened
+const ClanReservesBarChart = lazy(() => import('./ClanTrendsChart').then((m) => ({ default: m.ClanReservesBarChart })));
+const ClanTrendsChart = lazy(() => import('./ClanTrendsChart').then((m) => ({ default: m.ClanTrendsChart })));
+const chartFallback = <div className="h-40 rounded border border-stone-200 bg-stone-50" aria-hidden />;
 
 interface InspectorPanelProps {
   world: WorldState;
@@ -480,11 +483,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 return (
                 <div className="space-y-4">
                   {/* Recharts 10-Year Bar Chart for Food, Wood, Gold Reserves */}
-                  <ClanReservesBarChart
-                    clan={clan}
-                    currentYear={world.year}
-                    currentPop={members.length}
-                  />
+                  <Suspense fallback={chartFallback}>
+                    <ClanReservesBarChart
+                      clan={clan}
+                      currentYear={world.year}
+                      currentPop={members.length}
+                    />
+                  </Suspense>
 
                   {/* Current Treasury & Stores */}
                   <div className="space-y-1.5">
@@ -542,11 +547,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </div>
 
                   {/* 10-Year Population & Output Chart */}
-                  <ClanTrendsChart
-                    clan={clan}
-                    currentYear={world.year}
-                    currentPop={members.length}
-                  />
+                  <Suspense fallback={chartFallback}>
+                    <ClanTrendsChart
+                      clan={clan}
+                      currentYear={world.year}
+                      currentPop={members.length}
+                    />
+                  </Suspense>
                 </div>
                 );
               })()}

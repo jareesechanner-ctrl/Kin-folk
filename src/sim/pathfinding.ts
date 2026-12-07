@@ -13,7 +13,13 @@ export interface PathOptions {
   mounted?: boolean;
   /** Villagers on errands keep to the streets: open ground costs extra, so routes follow roads where they can. */
   streets?: boolean;
+  /** Armies and caravans ford rivers where there is no bridge: slow going, easy over winter ice. Lakes still need boats. */
+  wade?: boolean;
 }
+
+/** Days per tile to wade a river (summer) and to cross it on the winter ice. */
+export const WADE_COST = 5;
+export const ICE_COST = 2;
 
 /** How much more a street-keeping walker pays to cross open ground instead of a road. */
 export const OFF_STREET_FACTOR = 2.5;
@@ -65,7 +71,11 @@ function baseMoveCost(world: WorldState, r: number, c: number, opts: PathOptions
     return Infinity;
   }
   if (isBridge(tile)) return 1;
-  if (isDeepWater(tile)) return opts.boat ? 2 : Infinity;
+  if (isDeepWater(tile)) {
+    if (opts.boat) return 2;
+    if (opts.wade && tile.terrain === 'river') return world.season === 'Winter' ? ICE_COST : WADE_COST;
+    return Infinity;
+  }
   if (tile.terrain === 'river') return 3;
   if (b?.type === 'road') {
     const cost = ROAD_MOVE_COST[b.roadTier ?? 'cobble'];
@@ -85,7 +95,8 @@ function baseMoveCost(world: WorldState, r: number, c: number, opts: PathOptions
 function edgeCost(world: WorldState, from: GridPoint, to: GridPoint, opts: PathOptions): number {
   const origin = world.grid[from.r][from.c];
   const target = world.grid[to.r][to.c];
-  if (isDeepWater(origin) !== isDeepWater(target)) {
+  const fordable = opts.wade && origin.terrain !== 'lake' && target.terrain !== 'lake';
+  if (isDeepWater(origin) !== isDeepWater(target) && !fordable) {
     const shore = isDeepWater(origin) ? target : origin;
     const dock = shore.building;
     if (!opts.boat || dock?.type !== 'docks' || dock.stage !== 'complete') return Infinity;
@@ -198,7 +209,7 @@ export function stepAlongGridPath(
 ): { arrived: boolean; blocked: boolean; entered?: TileData } {
   pos.r = Math.round(pos.r);
   pos.c = Math.round(pos.c);
-  const goalKey = [goalR, goalC, opts.moverClanId, opts.boat, opts.mounted, opts.streets].join(':');
+  const goalKey = [goalR, goalC, opts.moverClanId, opts.boat, opts.mounted, opts.streets, opts.wade].join(':');
   const next = cache.path?.[0];
   const valid = (point: GridPoint) =>
     Math.abs(pos.r - point.r) + Math.abs(pos.c - point.c) === 1 &&

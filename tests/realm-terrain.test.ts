@@ -6,7 +6,7 @@ import { findGridPath, stepAlongGridPath, tileMoveCost } from '../src/sim/pathfi
 import { stepPeopleDaily } from '../src/sim/people';
 import { checkBreakaways } from '../src/sim/realm';
 
-import { chooseWarGoal, CONQUEST_FROM_YEAR } from '../src/sim/warGoals';
+import { chooseWarGoal, CONQUEST_FROM_YEAR, CONQUEST_WINS_FIRST } from '../src/sim/warGoals';
 import { SeededRNG } from '../src/sim/rng';
 import { checkRealmUnification, stepDay } from '../src/sim/simulation';
 import type { BuildingType, TerrainType, WorldState } from '../src/sim/types';
@@ -127,12 +127,12 @@ test('an army halts at a defended choke, breaches at zero HP, and then reaches t
   assert.equal(wall.breached, true);
   assert.equal(army.c, 6);
   assert.equal(army.state, 'fighting');
-  // A last-town siege in a war fought for conquest (Year 5 on) must transfer residents and all claims,
-  // even beyond the town's normal radius.
+  // A last-town siege in a war fought for conquest (Year 5 on, after the war's first two wins) must transfer
+  // residents and all claims, even beyond the town's normal radius.
   world.year = CONQUEST_FROM_YEAR;
   const rel = getRelation(world, attacker.id, defender.id);
   rel.state = 'war';
-  rel.warGoal = { ...chooseWarGoal(world, attacker.id, defender.id, '', -90), kind: 'conquest' };
+  rel.warGoal = { ...chooseWarGoal(world, attacker.id, defender.id, '', -90), kind: 'conquest', wins: CONQUEST_WINS_FIRST };
   world.grid[0][6].ownerClanId = defender.id;
   for (const person of Object.values(world.people)) {
     if (person.clanId === defender.id) person.age = 10;
@@ -252,7 +252,8 @@ test('three seeds run through a year without illegal walking positions', () => {
       for (const p of Object.values(world.people)) {
         if (!p.alive || !world.clans[p.clanId]?.alive || deployed.has(p.id)) continue;
         assert.ok(Number.isFinite(tileMoveCost(world, Math.round(p.pos.r), Math.round(p.pos.c),
-          { moverClanId: p.clanId, boat: p.job === 'trader' })), `${seed}: ${p.name} at ${p.pos.r},${p.pos.c}`);
+          // Rivers are fordable on foot (traders and fair-goers wade); lakes and mountains never are
+          { moverClanId: p.clanId, boat: p.job === 'trader', wade: true })), `${seed}: ${p.name} at ${p.pos.r},${p.pos.c}`);
       }
     }
     assert.ok(world.chronicle.length >= 4);

@@ -1,13 +1,20 @@
-// Story beats: each of the ten world stories has its own early-game beat (Summer of Year 3) and mid-game beat
-// (Summer of Year 12). Each fires once per world, acts on the actual clans and map, and is recorded in
-// world.storyBeats so saves never repeat it.
+// Story beats: each of the ten world stories plays out in four chapters, in the Summer of Years 3, 7, 12 and 20.
+// Each chapter fires once per world, reads the actual clans and map (who is at war, who holds the mines, who is
+// starving) and branches on them, so something always happens and it changes the world. Chapters are recorded
+// in world.storyBeats (so saves never repeat them) and world.storyLog (for the story banner).
 import { addEvent, createPerson, getClanPeople } from './people';
-import { adjustRelationReason, declareWar, getRelation } from './diplomacy';
+import { adjustRelationReason, declareWar, getRelation, makePeace, WAR_REST_DAYS } from './diplomacy';
+import { SPENT_FIGHTERS } from './warGoals';
+import { findGridPath } from './pathfinding';
 import type { SeededRNG } from './rng';
 import type { Clan, Settlement, StorySeedId, WorldState } from './types';
 
 export const EARLY_BEAT_YEAR = 3;
+export const TURN_BEAT_YEAR = 7;
 export const MID_BEAT_YEAR = 12;
+export const FINALE_BEAT_YEAR = 20;
+const CHAPTERS = [['early', EARLY_BEAT_YEAR], ['turn', TURN_BEAT_YEAR], ['mid', MID_BEAT_YEAR], ['finale', FINALE_BEAT_YEAR]] as const;
+type Phase = typeof CHAPTERS[number][0];
 
 type Beat = (world: WorldState, rng: SeededRNG) => void;
 
@@ -203,16 +210,322 @@ const BEATS: Record<StorySeedId, { early: Beat; mid: Beat }> = {
   },
 };
 
-/** Fire the story's early or mid beat when its year comes round (called each season). */
+const rel = (w: WorldState, a: Clan, b: Clan) => getRelation(w, a.id, b.id);
+const atWar = (w: WorldState, a: Clan, b: Clan) => ['war', 'blood_feud'].includes(rel(w, a, b).state);
+const fighters = (w: WorldState, c: Clan) => getClanPeople(w, c.id).filter((p) => p.age >= 16 && p.age <= 55).length;
+const owns = (w: WorldState, c: Clan, types: string[]) =>
+  w.grid.flat().filter((t) => t.building?.clanId === c.id && t.building.stage === 'complete' && types.includes(t.building.type)).length;
+const landOf = (w: WorldState, c: Clan) => w.grid.flat().filter((t) => t.ownerClanId === c.id).length;
+const cheer = (c: Clan, days: number, bonus = 6) => { c.moraleBonus = Math.max(c.moraleBonus, bonus); c.moraleBonusDays = Math.max(c.moraleBonusDays, days); };
+const gloom = (c: Clan, days: number) => { c.moraleBonus = -6; c.moraleBonusDays = Math.max(c.moraleBonusDays, days); };
+/** A story war, if the claimant can fight one: not under a peace treaty, not bled dry, not resting from the last. */
+function storyWar(w: WorldState, a: Clan, b: Clan, reason: string) {
+  const r = rel(w, a, b);
+  if (atWar(w, a, b) || r.treaties.some((t) => t.type === 'peace') || fighters(w, a) < SPENT_FIGHTERS ||
+      w.totalDays - (a.lastWarEndDay ?? -Infinity) < WAR_REST_DAYS) {
+    adjustRelationReason(r, reason, -10);
+    return;
+  }
+  declareWar(w, a.id, b.id, reason);
+  // A story's war is fought to settle a quarrel, not to wipe a clan out
+  if (r.warGoal?.kind === 'conquest') Object.assign(r.warGoal, { kind: 'humble', needed: 2, label: 'Humble them in battle' });
+}
+const ev = (w: WorldState, clan: Clan | null, category: 'world' | 'diplomacy' | 'clan', title: string, description: string) =>
+  addEvent(w, { category, title, description, ...(clan ? at(w, clan) : {}) });
+
+/** Chapter two (Year 7) and the finale (Year 20) of every story; and what the mid chapter does if its first plan fails. */
+const MORE: Record<StorySeedId, { turn: Beat; finale: Beat; midElse?: Beat }> = {
+  iron_valley: {
+    turn: (w) => {
+      const byIron = alive(w).sort((a, b) => b.stockpile.iron - a.stockpile.iron);
+      const rich = byIron[0], poor = byIron.at(-1);
+      if (!rich || !poor || rich === poor) return;
+      if (rel(w, rich, poor).opinion >= 0) {
+        const share = Math.min(15, Math.floor(rich.stockpile.iron / 3));
+        rich.stockpile.iron -= share; poor.stockpile.iron += share; rich.stockpile.gold += share * 2;
+        adjustRelationReason(rel(w, rich, poor), 'The ore pact', 20);
+        ev(w, rich, 'diplomacy', 'The ore pact', `${rich.name} agreed to sell ${poor.name} ${share} iron a year from the massif. The valley breathes easier.`);
+      } else {
+        ev(w, poor, 'diplomacy', 'The Ore War begins', `${poor.name}'s smiths have no iron and ${rich.name} will not sell. ${poor.name} takes up spears to win the mountain.`);
+        storyWar(w, poor, rich, 'The Ore War');
+      }
+    },
+    midElse: (w) => {
+      const c = nearestToMassif(w);
+      if (!c) return;
+      c.stockpile.stone += 30;
+      ev(w, c, 'world', `${c.name} stakes the massif`, `No clan has opened a mine yet; ${c.name} drives its boundary stones up the mountain's flank.`);
+    },
+    finale: (w) => {
+      const lord = alive(w).sort((a, b) => owns(w, b, ['mine', 'quarry']) - owns(w, a, ['mine', 'quarry']) || b.stockpile.iron - a.stockpile.iron)[0];
+      if (!lord) return;
+      const peace = alive(w).every((a) => alive(w).every((b) => a === b || !atWar(w, a, b)));
+      if (peace) {
+        for (const a of alive(w)) for (const b of alive(w)) if (a.id < b.id) adjustRelationReason(rel(w, a, b), 'The Valley Compact', 15);
+        ev(w, lord, 'diplomacy', 'The Valley Compact', `The clans swore to share the massif's ore in peace. ${lord.name} keeps the mines, the others the roads to them.`);
+      } else {
+        lord.reputation = Math.min(100, lord.reputation + 20);
+        lord.weaponProgress = (lord.weaponProgress || 0) + 40;
+        for (const o of alive(w)) if (o !== lord) adjustRelationReason(rel(w, lord, o), 'Lord of the Massif', -10);
+        ev(w, lord, 'world', `${lord.name}, Lord of the Massif`, `${lord.name} holds the mountain and its forges ring day and night. The other clans must buy their iron or take it.`);
+      }
+    },
+  },
+  red_ford_crowns: {
+    turn: (w) => {
+      const [a, b] = bySize(w);
+      if (!a || !b) return;
+      const bridger = [a, b].sort((x, y) => owns(w, y, ['bridge']) - owns(w, x, ['bridge']))[0];
+      const other = bridger === a ? b : a;
+      if (owns(w, bridger, ['bridge']) > 0) {
+        bridger.stockpile.gold += 25;
+        adjustRelationReason(rel(w, a, b), 'Tolls on the ford', -10);
+        ev(w, bridger, 'diplomacy', `${bridger.name} tolls the ford`, `Every cart from ${other.name} that crosses ${bridger.name}'s bridge now pays a toll. ${other.name} pays, and counts.`);
+      } else {
+        adjustRelationReason(rel(w, a, b), 'Banners on the ford', -10);
+        cheer(a, 40); cheer(b, 40);
+        ev(w, a, 'diplomacy', 'Banners on the ford', `${a.name} and ${b.name} raised their banners on opposite banks of the ford and drilled in sight of each other.`);
+      }
+    },
+    finale: (w) => {
+      const [a, b] = bySize(w);
+      if (!a) return;
+      if (!b) {
+        a.reputation = Math.min(100, a.reputation + 30); cheer(a, 90, 8);
+        ev(w, a, 'world', 'One crown at Red Ford', `Only ${a.name} remains of the two crowns. Its chief is hailed lord of both banks.`);
+      } else if (['allied', 'friendly'].includes(rel(w, a, b).state)) {
+        cheer(a, 90, 8); cheer(b, 90, 8);
+        adjustRelationReason(rel(w, a, b), 'The twin crowns', 15);
+        ev(w, a, 'diplomacy', 'The twin crowns', `${a.name} and ${b.name} crowned their heirs together on the bridge: two crowns, one ford.`);
+      } else if (atWar(w, a, b) && Math.min(fighters(w, a), fighters(w, b)) < 12) {
+        makePeace(w, a.id, b.id);
+        ev(w, a, 'diplomacy', 'The exhausted crowns', `Neither ${a.name} nor ${b.name} has the spears to finish it. They make peace at the ford, bitterly.`);
+      } else if (!atWar(w, a, b)) {
+        ev(w, a, 'diplomacy', 'The last war of the crowns', `${a.name} means to wear both crowns. War comes to the ford.`);
+        storyWar(w, a, b, 'The Two Crowns of Red Ford');
+      } else {
+        ev(w, a, 'diplomacy', 'The crowns fight on', `The war of ${a.name} and ${b.name} has lasted a generation. Children born to it carry spears now.`);
+      }
+    },
+  },
+  long_winter: {
+    turn: (w) => {
+      const fed = alive(w).map((c) => ({ c, per: c.stockpile.food / Math.max(1, getClanPeople(w, c.id).length) })).sort((x, y) => y.per - x.per);
+      const rich = fed[0]?.c, poor = fed.at(-1)?.c;
+      if (!rich || !poor || rich === poor) return;
+      if (rel(w, rich, poor).opinion >= -10) {
+        const gift = Math.min(60, Math.floor(rich.stockpile.food * 0.15));
+        rich.stockpile.food -= gift; poor.stockpile.food += gift;
+        adjustRelationReason(rel(w, rich, poor), 'The grain gift', 20);
+        ev(w, rich, 'diplomacy', 'The grain gift', `In the hungriest winter yet, ${rich.name} sent ${gift} sacks of grain over the snow to ${poor.name}.`);
+      } else {
+        adjustRelationReason(rel(w, rich, poor), 'Hoarded grain', -15);
+        gloom(poor, 60);
+        ev(w, poor, 'diplomacy', 'Hoarded grain', `${poor.name} begged grain of ${rich.name} and was turned away at the gate. ${poor.name} will not forget it.`);
+        if (poor.temperament.aggression >= 50) storyWar(w, poor, rich, 'Hungry border raid');
+      }
+    },
+    finale: (w) => {
+      const keeper = bySize(w)[0];
+      if (!keeper) return;
+      for (const c of alive(w)) { c.stockpile.food += 30; cheer(c, 60); }
+      keeper.reputation = Math.min(100, keeper.reputation + 20);
+      ev(w, keeper, 'world', 'Keepers of the Hearth', `The winters are mild now. The valley names ${keeper.name}, whose hearths never went cold, the Keepers of the Hearth.`);
+    },
+  },
+  wolf_timberlands: {
+    turn: (w) => {
+      const c = alive(w).sort((a, b) => getClanPeople(w, b.id).filter((p) => p.job === 'woodcutter').length - getClanPeople(w, a.id).filter((p) => p.job === 'woodcutter').length)[0];
+      const s = c && seat(w, c);
+      if (!c || !s) return;
+      const den = w.grid.flat().filter((t) => t.terrain === 'forest' && !t.building)
+        .sort((x, y) => Math.hypot(x.r - s.centerR, x.c - s.centerC) - Math.hypot(y.r - s.centerR, y.c - s.centerC))[0];
+      if (!den) return;
+      for (let i = 0; i < 3; i++) {
+        (w.creatures ??= []).push({ id: `crt-story-${w.totalDays}-${i}`, kind: i === 0 ? 'direwolf' : 'wolf', role: 'predator', r: den.r, c: den.c, homeR: den.r, homeC: den.c,
+          targetR: den.r, targetC: den.c, state: 'patrolling', hp: i === 0 ? 90 : 40, maxHp: i === 0 ? 90 : 40, facing: 1, leaveDay: w.totalDays + 90 });
+      }
+      gloom(c, 45);
+      ev(w, c, 'world', 'The woods strike back', `${c.name} felled the old groves too fast. A new pack, led by a direwolf, has come for its woodcutters.`);
+    },
+    finale: (w) => {
+      const hunter = Object.values(w.people).filter((p) => p.alive && w.clans[p.clanId]?.alive).sort((a, b) => b.kills - a.kills)[0];
+      if (!hunter) return;
+      const clan = w.clans[hunter.clanId];
+      if (hunter.kills >= 5) {
+        hunter.isNotable = true; hunter.notableTitle = 'Wolfslayer';
+        hunter.history.push(`Named the Wolfslayer of the timberlands (Y${w.year}).`);
+        clan.reputation = Math.min(100, clan.reputation + 15); cheer(clan, 60);
+        ev(w, clan, 'world', `${hunter.name} the Wolfslayer`, `${hunter.name} of ${clan.name} has slain ${hunter.kills} beasts. The packs keep to the deep woods now.`);
+      } else {
+        for (const c of alive(w)) c.stockpile.wood = Math.max(0, c.stockpile.wood - 15);
+        ev(w, null, 'world', 'The woods keep their own', 'No hunter has tamed the timberlands. The clans cut only the edges of the forest and leave the deep woods to the wolves.');
+      }
+    },
+  },
+  floodplain_saga: {
+    turn: (w) => {
+      const [a, b] = bySize(w);
+      if (!a || !b) return;
+      const sa = seat(w, a), sb = seat(w, b);
+      const joined = sa && sb && findGridPath(w, sa.centerR, sa.centerC, sb.centerR, sb.centerC, { moverClanId: a.id }).length > 0;
+      if (!joined) {
+        for (const c of [a, b]) { c.stockpile.wood += 30; c.stockpile.stone += 15; }
+        adjustRelationReason(rel(w, a, b), "Bridge-builders' pact", 10);
+        ev(w, a, 'diplomacy', "The bridge-builders' pact", `${a.name} and ${b.name} live on islands between the channels. They pool timber and stone to bridge the water between them.`);
+      } else {
+        let n = 0;
+        for (const t of w.grid.flat()) if (t.building?.type === 'farm' && [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dr, dc]) => w.grid[t.r + dr]?.[t.c + dc]?.terrain === 'river')) {
+          t.disasterEffect = { type: 'flood', daysLeft: 6 }; n++;
+        }
+        ev(w, null, 'world', 'The second flood', `The channels rose again; ${n} riverside fields drowned. The clans that built away from the water are glad of it.`);
+      }
+    },
+    midElse: (w) => {
+      const c = bySize(w)[0];
+      if (!c) return;
+      c.stockpile.clay += 20;
+      ev(w, c, 'clan', 'Clay on the banks', `With no barges on the water yet, ${c.name}'s potters dig the riverbanks by hand.`);
+    },
+    finale: (w) => {
+      const lord = alive(w).sort((a, b) => owns(w, b, ['docks', 'bridge']) - owns(w, a, ['docks', 'bridge']))[0];
+      if (!lord) return;
+      lord.stockpile.gold += 50; lord.reputation = Math.min(100, lord.reputation + 20);
+      ev(w, lord, 'world', `${lord.name}, Lords of the Delta`, `${lord.name}'s bridges and wharves carry the delta's trade. Every barge pays its due at their quays.`);
+    },
+  },
+  scholars_awakening: {
+    turn: (w) => {
+      const sage = alive(w).sort((a, b) => getClanPeople(w, b.id).filter((p) => p.job === 'scholar').length - getClanPeople(w, a.id).filter((p) => p.job === 'scholar').length)[0];
+      if (!sage) return;
+      sage.weaponProgress = (sage.weaponProgress || 0) + 30;
+      const zealot = alive(w).filter((c) => c !== sage).sort((a, b) => a.temperament.openness - b.temperament.openness)[0];
+      if (zealot) adjustRelationReason(rel(w, sage, zealot), 'Heresy of the scholars', -15);
+      ev(w, sage, 'clan', 'The forbidden texts', `${sage.name}'s scholars translated the old texts on metal and fire.${zealot ? ` ${zealot.name}'s elders call it heresy.` : ''}`);
+    },
+    midElse: (w, rng) => {
+      const c = bySize(w)[0];
+      if (!c) return;
+      newcomers(w, c, 1, rng, `Came to teach in Y${w.year}.`, 'scholar');
+      ev(w, c, 'clan', 'A debate without a hall', `No clan has a school to host the Great Debate. A master scholar settles with ${c.name} to build one.`);
+    },
+    finale: (w) => {
+      const c = alive(w).sort((a, b) => (b.era ?? 1) - (a.era ?? 1) || b.reputation - a.reputation)[0];
+      if (!c) return;
+      c.reputation = Math.min(100, c.reputation + 25); c.stockpile.gold += 40;
+      ev(w, c, 'world', 'The Age of Letters', `${c.name} leads the valley into a new age. Its scribes write the chronicle the other clans now read.`);
+    },
+  },
+  high_crag_gold: {
+    turn: (w) => {
+      const holder = alive(w).sort((a, b) => b.stockpile.gold - a.stockpile.gold)[0];
+      const jumper = holder && alive(w).filter((c) => c !== holder).sort((a, b) => b.temperament.aggression - a.temperament.aggression)[0];
+      if (!holder || !jumper) return;
+      adjustRelationReason(rel(w, holder, jumper), 'Claim jumpers', -20);
+      ev(w, jumper, 'diplomacy', 'Claim jumpers', `Prospectors of ${jumper.name} were caught digging on ${holder.name}'s claims on High Crag.`);
+      if (jumper.temperament.aggression >= 60) storyWar(w, jumper, holder, 'The High Crag claims');
+    },
+    finale: (w) => {
+      const rich = alive(w).sort((a, b) => b.stockpile.gold - a.stockpile.gold)[0];
+      if (!rich) return;
+      if (rich.stockpile.gold >= 150) {
+        rich.reputation = Math.min(100, rich.reputation + 25); cheer(rich, 90, 8);
+        ev(w, rich, 'world', 'The Golden Hall', `${rich.name} roofed its hall in High Crag gold. Envoys come from every clan just to see it.`);
+      } else {
+        for (const c of alive(w)) gloom(c, 30);
+        ev(w, null, 'world', 'The vein runs dry', 'The High Crag vein is worked out. The prospectors drift away and the clans go back to their fields.');
+      }
+    },
+  },
+  broken_oath: {
+    turn: (w) => {
+      const [a, b] = bySize(w);
+      if (!a || !b) return;
+      if (rel(w, a, b).opinion < 0) {
+        adjustRelationReason(rel(w, a, b), 'The slain envoy', -20);
+        gloom(b, 45);
+        ev(w, a, 'diplomacy', 'The slain envoy', `An envoy of ${b.name} was found dead on ${a.name}'s road. Each clan blames the other.`);
+      } else {
+        adjustRelationReason(rel(w, a, b), 'Hostages exchanged', 15);
+        ev(w, a, 'diplomacy', 'Hostages exchanged', `${a.name} and ${b.name} fostered each other's children, as the old oath once required.`);
+      }
+    },
+    finale: (w) => {
+      const [a, b] = bySize(w);
+      if (!a || !b) return;
+      if (['allied', 'friendly'].includes(rel(w, a, b).state) || rel(w, a, b).opinion >= 30) {
+        adjustRelationReason(rel(w, a, b), 'Oath-brothers again', 25);
+        cheer(a, 90, 8); cheer(b, 90, 8);
+        ev(w, a, 'diplomacy', 'Oath-brothers again', `${a.name} and ${b.name} are oath-brothers once more. The bards have stopped singing of the betrayal.`);
+      } else {
+        adjustRelationReason(rel(w, a, b), 'The feud passes on', -10);
+        ev(w, a, 'diplomacy', 'The feud passes to the children', `The ones who broke the oath are dead, but ${a.name} and ${b.name} teach their children to hate anyway.`);
+      }
+    },
+  },
+  dragons_shadow: {
+    turn: (w) => {
+      const rich = alive(w).sort((a, b) => b.stockpile.food - a.stockpile.food)[0];
+      if (!rich) return;
+      const taken = Math.floor(rich.stockpile.food * 0.15);
+      rich.stockpile.food -= taken; gloom(rich, 60);
+      ev(w, rich, 'world', "The dragon's tithe", `The wyrm came down on ${rich.name}'s pastures and took ${taken} food's worth of herds. It will be back.`);
+    },
+    midElse: (w) => {
+      const hero = bySize(w)[0];
+      if (!hero) return;
+      hero.reputation = Math.min(100, hero.reputation + 10);
+      ev(w, hero, 'world', 'The empty lair', `${hero.name}'s champions climbed to the lair and found it cold. The wyrm has flown, for now.`);
+    },
+    finale: (w) => {
+      const dragon = w.creatures?.find((c) => c.kind === 'dragon');
+      const hero = alive(w).sort((a, b) => b.reputation - a.reputation)[0];
+      if (!hero) return;
+      if (!dragon || dragon.hp <= 0) {
+        hero.weaponProgress = (hero.weaponProgress || 0) + 50;
+        ev(w, hero, 'world', 'Dragonbone blades', `${hero.name}'s smiths forged blades from the dragon's bones. No clan has better steel.`);
+      } else {
+        for (const c of alive(w)) { c.stockpile.food = Math.floor(c.stockpile.food * 0.9); }
+        ev(w, null, 'world', "The dragon's peace", 'The clans leave a tithe of grain at the crag each autumn and the wyrm leaves them alone. It is a kind of peace.');
+      }
+    },
+  },
+  frontier_pioneers: {
+    turn: (w) => {
+      for (const c of alive(w)) { c.stockpile.wood += 30; c.lastHamletYear = -99; }
+      ev(w, null, 'world', 'The land rush', 'Word comes from the old country: the frontier is free to whoever settles it. Every clan sends pioneers out to stake new hamlets.');
+    },
+    finale: (w) => {
+      const founder = alive(w).sort((a, b) => landOf(w, b) - landOf(w, a))[0];
+      if (!founder) return;
+      founder.reputation = Math.min(100, founder.reputation + 20);
+      for (const c of alive(w)) cheer(c, 60);
+      ev(w, founder, 'world', 'The frontier closes', `There is no free land left. ${founder.name}, who claimed the most of it, is remembered as the founders of the frontier.`);
+    },
+  },
+};
+
+/** Fire each chapter of the story when its year comes round (called each season). */
 export function stepStoryBeats(world: WorldState, rng: SeededRNG) {
   const story = world.storySeed;
   if (!story || world.season !== 'Summer' || !BEATS[story]) return;
   world.storyBeats ??= [];
-  for (const [phase, year] of [['early', EARLY_BEAT_YEAR], ['mid', MID_BEAT_YEAR]] as const) {
+  for (const [phase, year] of CHAPTERS) {
     const key = `${story}:${phase}`;
-    if (world.year >= year && !world.storyBeats.includes(key)) {
-      world.storyBeats.push(key);
-      BEATS[story][phase](world, rng);
-    }
+    if (world.year < year || world.storyBeats.includes(key)) continue;
+    world.storyBeats.push(key);
+    const before = world.events[0]?.id;
+    runChapter(world, rng, story, phase);
+    // A chapter whose plan did not fit the world (no mine, no school, no dragon) takes its other path
+    if (world.events[0]?.id === before && phase === 'mid') MORE[story].midElse?.(world, rng);
+    // The chapter's own telling is the first event it raised (a war it starts follows it)
+    const seen = world.events.findIndex((e) => e.id === before);
+    const told = (seen === -1 ? world.events : world.events.slice(0, seen)).at(-1);
+    if (told) (world.storyLog ??= []).push({ year: world.year, phase, title: told.title, text: told.description });
   }
+}
+
+function runChapter(world: WorldState, rng: SeededRNG, story: StorySeedId, phase: Phase) {
+  if (phase === 'early' || phase === 'mid') BEATS[story][phase](world, rng);
+  else MORE[story][phase](world, rng);
 }

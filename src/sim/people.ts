@@ -3,6 +3,7 @@ import { closeFoodSeason, FOOD_PER_PERSON_PER_DAY, hasFoodSurplus, recordFoodEat
 import { canCloseFortification } from './buildings';
 import { postJobBoard, siteSlots, staffJobBoard } from './jobBoard';
 import { markLogged } from './forest';
+import { arriveAtFair } from './fair';
 import {
   ALL_TRAITS,
   BUILDINGS,
@@ -20,7 +21,9 @@ import { applySocialOutcome, deterministicSocialOutcome, pickNotableMeetingPair 
 import { collectSmartBroadcasts, ensureUtilityFields, stepUtilityAiPerson } from './utilityAi';
 import {
   Clan,
+  BuildingInstance,
   Person,
+  TileData,
   PersonalTrait,
   PersonJob,
   Season,
@@ -385,6 +388,72 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
   }
 }
 
+/** Timber taken from a stand of trees each woodcutter-day; a stand holds 45-100. */
+export const FELL_PER_DAY = 1.1;
+/** How far from the lumber camp woodcutters walk to fell. */
+const FELL_RADIUS = 4;
+/** Sick folk one healer can tend. */
+export const HEALER_PATIENTS = 4;
+
+export interface ClanRoles {
+  healers: number;
+  sick: number;
+  elders: number;
+  priestCheer: number;
+  chiefHome: boolean;
+  /** Elders teaching the young their trades and a chief at home: a small lift to everyone's work. */
+  workMult: number;
+}
+
+/** Who in each clan looks after the others today. */
+export function rolesByClan(world: WorldState, living: Person[]): Record<string, ClanRoles> {
+  const marching = new Set(world.armies.flatMap((a) => a.warriorIds));
+  const out: Record<string, ClanRoles> = {};
+  const pop: Record<string, number> = {};
+  const priests: Record<string, number> = {};
+  for (const p of living) {
+    const r = (out[p.clanId] ??= { healers: 0, sick: 0, elders: 0, priestCheer: 0, chiefHome: false, workMult: 1 });
+    pop[p.clanId] = (pop[p.clanId] ?? 0) + 1;
+    if (p.illnessDays > 0) { r.sick++; continue; }
+    if (marching.has(p.id) || p.expedition) continue;
+    if (p.job === 'healer') r.healers++;
+    else if (p.job === 'elder') r.elders++;
+    else if (p.job === 'priest') priests[p.clanId] = (priests[p.clanId] ?? 0) + 1;
+    else if (p.job === 'chief') r.chiefHome = true;
+  }
+  for (const [id, r] of Object.entries(out)) {
+    // One priest for every fifteen folk gives the full lift
+    r.priestCheer = Math.min(8, ((priests[id] ?? 0) * 15 / Math.max(1, pop[id])) * 8);
+    r.workMult = 1 + Math.min(0.08, r.elders * 0.02) + (r.chiefHome ? 0.04 : 0);
+  }
+  return out;
+}
+
+/** The nearest standing forest a clan's woodcutters may fell: its own land or no one's, with nothing on it. */
+function nearestStand(world: WorldState, r0: number, c0: number, clanId: string): TileData | null {
+  let best: TileData | null = null, bestD = Infinity;
+  for (let dr = -FELL_RADIUS; dr <= FELL_RADIUS; dr++) {
+    for (let dc = -FELL_RADIUS; dc <= FELL_RADIUS; dc++) {
+      const t = world.grid[r0 + dr]?.[c0 + dc];
+      if (!t || t.terrain !== 'forest' || t.building || t.clearingTask || t.disasterEffect) continue;
+      if (t.ownerClanId && t.ownerClanId !== clanId) continue;
+      const d = Math.abs(dr) + Math.abs(dc);
+      if (d < bestD) { bestD = d; best = t; }
+    }
+  }
+  return best;
+}
+
+/** A stand logged out: stumps on open ground, which grow back into forest if the land is left alone. */
+function fellStand(t: TileData) {
+  t.terrain = 'grassland';
+  t.elevation = TERRAIN_INFO.grassland.elevation;
+  t.visualTileId = TERRAIN_INFO.grassland.tileVariants[0];
+  t.resource = null;
+  t.resourceAmount = 0;
+  markLogged(t);
+}
+
 export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
   const sfx = SEASON_EFFECTS[world.season];
 
@@ -393,10 +462,13 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
   const granaryCountByClan: Record<string, number> = {};
   const tavernByClan: Record<string, boolean> = {};
   const templeByClan: Record<string, boolean> = {};
+  // Building sites still going up, so a builder who finishes one walks to the next without a map search
+  const unfinishedByClan: Record<string, BuildingInstance[]> = {};
 
   for (let r = 0; r < world.gridSize; r++) {
     for (let c = 0; c < world.gridSize; c++) {
       const b = world.grid[r][c].building;
+      if (b && b.stage !== 'complete') (unfinishedByClan[b.clanId] ??= []).push(b);
       if (!b || b.stage !== 'complete') continue;
       if (b.type === 'healer_hut' || b.type === 'hospital') {
         healerCountByClan[b.clanId] = (healerCountByClan[b.clanId] || 0) + (b.type === 'hospital' ? 3 : 1);
@@ -413,7 +485,8 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
   }
 
   const allLiving = Object.values(world.people).filter((p) => p.alive);
-
+  // The folk whose work is other people: who is fit to do it today, clan by clan
+  const roles = rolesByClan(world, allLiving);
   for (const p of allLiving) {
     ensureUtilityFields(p);
     const clan = world.clans[p.clanId];
@@ -447,7 +520,8 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
       // High-era works (steel mill, research lab, hospital) nearly double the output of the people inside
       const modernWork = wt?.building?.stage === 'complete' &&
         ['steel_mill', 'research_lab', 'hospital'].includes(wt.building.type) ? 1.8 : 1;
-      const eff = industryMult * traitMult * happyMult * tileRich * modernWork;
+      const crew = roles[p.clanId];
+      const eff = industryMult * traitMult * happyMult * tileRich * modernWork * (crew?.workMult ?? 1);
 
       let foodProducedToday = 0;
 
@@ -491,7 +565,13 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
         // Clay pits dug at the field edge on clay ground (floodplains and riverbanks)
         if (wt?.resource === 'clay') clan.stockpile.clay += 0.06 * eff;
       } else if (p.job === 'woodcutter') {
-        clan.stockpile.wood += 1.15 * eff;
+        // Timber comes out of the standing forest round the camp: each stand thins and is felled to stumps
+        const stand = wt ? nearestStand(world, wt.r, wt.c, clan.id) : null;
+        if (stand) {
+          stand.resourceAmount = Math.max(0, (stand.resourceAmount || 60) - FELL_PER_DAY * eff);
+          if (stand.resourceAmount <= 0) fellStand(stand);
+        }
+        clan.stockpile.wood += 1.15 * eff * (stand ? 1 : 0.5);
         if (wt?.terrain === 'forest' || clan.culture.wayOfLife === 'Hunters') {
           foodProducedToday += 0.42 * eff; // wild game
         }
@@ -545,7 +625,12 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
           clan.weaponProgress = (clan.weaponProgress || 0) + 0.65 * eff;
         }
       } else if (p.job === 'healer') {
-        clan.stockpile.herbs += 0.14 * eff;
+        // Herb gathering in the quiet days; the sick they tend are counted in the illness step below
+        clan.stockpile.herbs += (crew && crew.sick > 0 ? 0.06 : 0.14) * eff;
+      } else if (p.job === 'wizard') {
+        // Alchemy: experiments that push the forges on, and a little gold from tinctures
+        clan.stockpile.gold += 0.3 * eff;
+        if ((clan.weaponTier || 0) < 3) clan.weaponProgress = (clan.weaponProgress || 0) + 1.4 * eff;
       } else if (p.job === 'scholar') {
         clan.stockpile.gold += 0.28 * eff;
         if ((clan.weaponTier || 0) < 3) {
@@ -584,18 +669,12 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
               p.notableTitle = 'Master Builder';
               p.history.push(`Honoured as Master Builder after raising ${bSpec.label} (Y${world.year}).`);
             }
-            // Look for next incomplete building in clan right away
-            let nextSite: { r: number; c: number } | null = null;
-            for (let rr = 0; rr < world.gridSize && !nextSite; rr++) {
-              for (let cc = 0; cc < world.gridSize && !nextSite; cc++) {
-                const nb = world.grid[rr][cc].building;
-                if (nb && nb.clanId === clan.id && nb.stage !== 'complete') {
-                  nextSite = { r: rr, c: cc };
-                }
-              }
-            }
+            // Walk on to the nearest building site still going up
+            const nextSite = (unfinishedByClan[clan.id] ?? [])
+              .filter((nb) => nb.stage !== 'complete' && world.grid[nb.r]?.[nb.c]?.building === nb)
+              .sort((x, y) => (Math.abs(x.r - b.r) + Math.abs(x.c - b.c)) - (Math.abs(y.r - b.r) + Math.abs(y.c - b.c)) || x.r - y.r || x.c - y.c)[0];
             if (nextSite) {
-              p.workTile = nextSite;
+              p.workTile = { r: nextSite.r, c: nextSite.c };
             } else {
               p.job = 'farmer';
               p.workTile = settlement ? { r: settlement.centerR, c: settlement.centerC } : p.homeTile;
@@ -653,6 +732,8 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
     // 4. Illness & Healing
     const plagueMult = settlement && settlement.plagueDays > 0 ? 4.5 : 1.0;
     const healerBonus = (healerCountByClan[p.clanId] || 0) * 0.015;
+    // Each healer at work tends up to HEALER_PATIENTS of the clan's sick
+    const tended = Math.min(1, ((roles[p.clanId]?.healers ?? 0) * HEALER_PATIENTS) / Math.max(1, roles[p.clanId]?.sick ?? 0));
     if (p.illnessDays <= 0) {
       const marshRisk = world.grid[Math.round(p.pos.r)]?.[Math.round(p.pos.c)]?.terrain === 'marsh' ? 2.5 : 1;
       if (rng.chance(sfx.illnessRisk * plagueMult * marshRisk * (p.hunger > 60 ? 1.5 : 0.6))) {
@@ -662,18 +743,19 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
       p.illnessDays -= 1;
       const herbHeal = clan.stockpile.herbs >= 0.2 ? 0.07 : 0;
       if (herbHeal > 0) clan.stockpile.herbs -= 0.08;
-      if (rng.chance(0.1 + healerBonus + herbHeal)) {
+      if (rng.chance(0.1 + healerBonus + herbHeal + 0.22 * tended)) {
         p.illnessDays = 0;
         p.health = Math.min(100, p.health + 8);
       } else {
-        p.health -= p.age > 55 ? 1.6 : 0.9;
+        p.health -= (p.age > 55 ? 1.6 : 0.9) * (1 - 0.5 * tended);
       }
     }
 
     if (p.hunger > 85) {
       p.health -= 0.9;
     } else if (p.hunger < 25 && p.illnessDays <= 0) {
-      p.health = Math.min(100, p.health + 0.8);
+      // Wounds and weakness mend faster under a healer's care
+      p.health = Math.min(100, p.health + 0.8 + (p.health < 70 ? 0.8 * tended : 0));
     }
 
     // 5. Happiness & Mood Reason
@@ -692,6 +774,9 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
     } else {
       if (tavernByClan[p.clanId]) targetHappy += 8;
       if (templeByClan[p.clanId] && clan.temperament.piety > 45) targetHappy += 7;
+      // Priests lift the clan's spirits; elders' tales by the hearth and a chief at home steady them
+      const crew = roles[p.clanId];
+      if (crew) targetHappy += crew.priestCheer + (crew.elders > 0 ? 3 : 0) + (crew.chiefHome ? 2 : 0);
       if (p.partnerId) {
         targetHappy += 8;
         reason = 'Warmth of hearth and family';
@@ -730,6 +815,8 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
     if (!isMarching) {
       const positionTile = world.grid[Math.round(p.pos.r)]?.[Math.round(p.pos.c)];
       const opts = { moverClanId: p.clanId, boat: p.job === 'trader' || (!!positionTile && isDeepWater(positionTile)),
+        // Traders ford rivers; anyone left standing in one (a trip ended mid-crossing) wades out
+        wade: !!p.tradeTrip || !!p.fairTrip || positionTile?.terrain === 'river',
         // Commuters keep to the streets; builders, miners and clearers head straight for their site
         streets: !p.retreatTo && !localWork };
       const trip = p.tradeTrip;
@@ -757,13 +844,17 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
           dest = candidates[0] ?? null;
         }
       }
-      dest = p.retreatTo ?? p.tradeTrip ?? p.expedition ?? utilityResult.overrideDest ?? dest;
+      if (p.fairTrip && (!world.fair || p.fairTrip.season !== world.fair.season)) p.fairTrip = undefined;
+      dest = p.retreatTo ?? p.tradeTrip ?? p.fairTrip ?? p.expedition ?? utilityResult.overrideDest ?? dest;
       if (dest) {
         p.pos.targetR = dest.r;
         p.pos.targetC = dest.c;
         const result = stepAlongGridPath(world, p.pos, dest.r, dest.c, 0.55 * sfx.travelSpeedMult, p.pos, opts);
         if (p.retreatTo) {
           if (result.arrived) p.retreatTo = undefined;
+        } else if (!p.tradeTrip && p.fairTrip && (result.arrived || result.blocked)) {
+          if (result.arrived) arriveAtFair(world, p);
+          else p.fairTrip = undefined;
         } else if (p.tradeTrip && (result.arrived || result.blocked)) {
           p.tradeTrip = undefined;
           if (result.arrived && partner?.alive) {

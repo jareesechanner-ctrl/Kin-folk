@@ -194,3 +194,19 @@ test('a side bled below its fighting folk sues for peace after another defeat', 
   assert.equal(outcome.ended, true);
   assert.equal(outcome.ended && outcome.loserId, a.id);
 });
+
+test('a clan is not wiped out in one stroke: conquest needs two wins first, and the weak are made vassals', async () => {
+  const { goalAllowsConquest, CONQUEST_WINS_FIRST, SPARED_BELOW } = await import('../src/sim/warGoals');
+  const world = createInitialWorld('vale-101');
+  world.year = 8;
+  const [a, b] = Object.values(world.clans);
+  const goal = { ...chooseWarGoal(world, a.id, b.id, '', -95), kind: 'conquest' as const };
+  assert.equal(goalAllowsConquest(goal, world), false, 'the first battles of a conquest cannot take the last town');
+  goal.wins = CONQUEST_WINS_FIRST;
+  assert.equal(goalAllowsConquest(goal, world), true);
+  // A rival worn down to a few households is fought for vassalage, not conquest
+  let kept = 0;
+  for (const p of Object.values(world.people)) if (p.clanId === b.id && p.alive && kept++ >= 8) p.alive = false;
+  assert.ok(8 < SPARED_BELOW);
+  assert.equal(chooseWarGoal(world, a.id, b.id, '', -95).kind, 'subjugate');
+});

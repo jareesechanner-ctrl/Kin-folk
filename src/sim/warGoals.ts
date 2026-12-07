@@ -12,6 +12,8 @@ export const CONQUEST_FROM_YEAR = 5;
 const REPELS_TO_END = 2;
 /** A clan with fewer fighting-age folk than this sues for peace after another defeat. */
 export const SPENT_FIGHTERS = 8;
+/** A clan smaller than this is fought for vassalage, never conquest. */
+export const SPARED_BELOW = 18;
 
 const GOAL_LABEL: Record<WarGoalKind, string> = {
   plunder: 'Plunder their stores',
@@ -31,8 +33,9 @@ export function chooseWarGoal(world: WorldState, claimantId: string, targetId: s
   let kind: WarGoalKind = 'humble';
   if (/raid|hungry|plunder/i.test(reason)) kind = 'plunder';
   else if (/border|land|dispute/i.test(reason)) kind = 'border';
-  else if (opinion <= -70 && world.year >= CONQUEST_FROM_YEAR && popA >= popB * 1.6) kind = 'conquest';
-  else if ((claimant?.temperament.aggression ?? 0) >= 60 && popA >= popB * 1.3) kind = 'subjugate';
+  // A clan worn down to a few households is made a vassal, not wiped out; conquest is for rivals still standing
+  else if (opinion <= -70 && world.year >= CONQUEST_FROM_YEAR && popA >= popB * 1.6 && popB >= SPARED_BELOW) kind = 'conquest';
+  else if (popA >= popB * 1.3 && ((claimant?.temperament.aggression ?? 0) >= 60 || popB < SPARED_BELOW)) kind = 'subjugate';
   return {
     kind, claimantId, targetId, label: GOAL_LABEL[kind],
     needed: kind === 'humble' || kind === 'subjugate' ? 2 : kind === 'conquest' ? 99 : 1,
@@ -46,9 +49,12 @@ export function warGoalOf(world: WorldState, rel: DiplomaticRelation, attackerId
   return rel.warGoal;
 }
 
+/** Wins a conquest war needs before the defender's last town can fall: the rival gets a fighting chance. */
+export const CONQUEST_WINS_FIRST = 2;
+
 /** May this war take the defender's last town? */
 export function goalAllowsConquest(goal: WarGoal | undefined, world: WorldState): boolean {
-  return goal?.kind === 'conquest' && world.year >= CONQUEST_FROM_YEAR;
+  return goal?.kind === 'conquest' && world.year >= CONQUEST_FROM_YEAR && goal.wins >= CONQUEST_WINS_FIRST;
 }
 
 export type WarGoalOutcome = { ended: false } | {

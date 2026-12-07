@@ -26,6 +26,13 @@ export const MIN_TOWN_SPACING = 12;
 /** A story map's third clan, when the atlas gives only two starts, may sit a little closer. */
 export const BASE_MAP_FALLBACK_SPACING = 10;
 export const MAX_TOWN_SPACING = 16;
+/** A clan's own hamlets spread out over the countryside closer than rival towns may sit. */
+export const HAMLET_SPACING = 7;
+/** How far a new hamlet may sit from the clan's nearest town. */
+export const HAMLET_REACH = 11;
+/** One town for every this many folk, up to MAX_TOWNS. */
+export const FOLK_PER_TOWN = 22;
+export const MAX_TOWNS = 4;
 
 export type District = 'core' | 'inner' | 'wall' | 'outer';
 

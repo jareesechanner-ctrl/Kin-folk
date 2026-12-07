@@ -173,7 +173,7 @@ function reachableFrom(world: WorldState, army: ArmyGroup): Uint8Array {
   const n = world.gridSize;
   const seen = new Uint8Array(n * n);
   const sr = Math.round(army.r), sc = Math.round(army.c);
-  const opts = { moverClanId: army.clanId, mounted: army.unitType === 'Mounted Riders' };
+  const opts = { moverClanId: army.clanId, mounted: army.unitType === 'Mounted Riders', wade: true };
   const queue = [sr * n + sc];
   seen[sr * n + sc] = 1;
   while (queue.length) {

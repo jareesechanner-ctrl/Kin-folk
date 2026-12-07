@@ -1,7 +1,7 @@
 import { relationKey } from './diplomacy';
 import { landClaimableBy } from './lifecycle';
 import { eraOf, eraProblem, maxWallTier, updateClanEras } from './eras';
-import { zoningProblem } from './cityPlan';
+import { inRingedWallLine, zoningProblem } from './cityPlan';
 import { extractionSiteProblem } from './terrainRules';
 import { blocksTileEditing, findGridPath, NEIGHBOURS, tileMoveCost } from './pathfinding';
 import { BUILDINGS, HOUSE_TIERS, ROAD_COSTS, ROAD_ERA, STAGE_ORDER, TERRAIN_INFO, WALL_TIERS } from './constants';
@@ -76,7 +76,10 @@ export function canPlaceBuilding(
   if (!tInfo.buildable) return { ok: false, reason: `Cannot build on ${tInfo.label}` };
   // A gatehouse may replace the town's own avenue road where it meets the wall ring
   const gateOnRoad = type === 'gatehouse' && tile.building?.type === 'road' && tile.building.clanId === clanId;
-  if (tile.building && !gateOnRoad) return { ok: false, reason: 'Tile already occupied by a building' };
+  // ...and a wall may take over the clan's own farm or tower that was left standing in a ringed town's wall line
+  const wallOverPlot = type === 'wall' && tile.building?.clanId === clanId &&
+    (tile.building.type === 'farm' || tile.building.type === 'watchtower') && inRingedWallLine(world, tile);
+  if (tile.building && !gateOnRoad && !wallOverPlot) return { ok: false, reason: 'Tile already occupied by a building' };
 
   const nearby = NEIGHBOURS.map(([dr, dc]) => world.grid[r + dr]?.[c + dc]);
   // Open borders (a land pact or Blood Pact) let a clan carry its road across the other's land

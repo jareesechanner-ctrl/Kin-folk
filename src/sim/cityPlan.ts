@@ -156,8 +156,11 @@ function blueprintProblem(
     return joins ? null : 'Roads must join the street network';
   }
   if (type === 'gatehouse') {
-    const meets = near.some((t) => { const z = zoneAt(town, t.r, t.c); return zone === 'W' ? z === 'R' : z === 'W'; });
-    return meets ? null : 'Gatehouses stand where a street meets the wall ring';
+    // The gate closes the street where it crosses the wall line (or a road already laid over the ring)
+    return isGateSite(world, town, tile, clanId) ? null : 'Gatehouses stand where a street crosses the wall ring';
+  }
+  if (type === 'watchtower' && zone === 'W' && RINGED_TEMPLATES.has(town.blueprint!.template)) {
+    return 'The wall line is for walls and gates: towers stand off it';
   }
   if (zone === 'H' || zone === 'M') {
     const fronts = near.some((t) => own(t) && STREET.has(t.building!.type));
@@ -173,6 +176,44 @@ function blueprintProblem(
   }
   void world;
   return null;
+}
+
+/** Templates whose wall zone is one continuous ring round the town. */
+export const RINGED_TEMPLATES = new Set(['ringed_citadel', 'twin_keep']);
+
+/**
+ * Where a blueprint town's gates belong: a street tile in the wall line (wall zone on two opposite sides), or a
+ * wall-zone tile that already carries the clan's road. Until each holds a gatehouse the ring stays open.
+ */
+export function isGateSite(world: WorldState, town: Pick<Settlement, 'centerR' | 'centerC' | 'blueprint'>, tile: TileData, clanId: string): boolean {
+  const zone = zoneAt(town, tile.r, tile.c);
+  const w = (dr: number, dc: number) => zoneAt(town, tile.r + dr, tile.c + dc) === 'W';
+  if (zone === 'R') return (w(-1, 0) && w(1, 0)) || (w(0, -1) && w(0, 1));
+  if (zone === 'W') return tile.building?.type === 'road' && tile.building.clanId === clanId;
+  void world;
+  return false;
+}
+
+/** Whether a tile lies in the wall line of a town whose blueprint rings it with walls. */
+export function inRingedWallLine(world: WorldState, tile: TileData): boolean {
+  const town = world.settlements[tile.building?.settlementId ?? tile.settlementId ?? ''];
+  return !!town?.blueprint && RINGED_TEMPLATES.has(town.blueprint.template) && zoneAt(town, tile.r, tile.c) === 'W';
+}
+
+/** Gate sites of the town that don't have a gatehouse yet. */
+export function openGateSites(world: WorldState, town: Settlement, clanId: string): TileData[] {
+  const out: TileData[] = [];
+  if (!town.blueprint) return out;
+  for (let r = town.centerR - 6; r <= town.centerR + 6; r++) {
+    for (let c = town.centerC - 6; c <= town.centerC + 6; c++) {
+      const t = world.grid[r]?.[c];
+      if (!t || t.building?.type === 'gatehouse' || !isGateSite(world, town, t, clanId)) continue;
+      if (!TERRAIN_INFO[t.terrain].buildable || WATER.has(t.terrain) || t.terrain === 'mountains') continue;
+      if (t.ownerClanId && t.ownerClanId !== clanId) continue;
+      out.push(t);
+    }
+  }
+  return out;
 }
 
 /** Whether the town still has an empty housing plot, on a street, inside or on the edge of the clan's land. */

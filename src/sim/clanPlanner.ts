@@ -7,7 +7,7 @@
 // Realm road, uniting the realm, war, trade and expansion. Everything is deterministic: phrasing varies by a hash
 // of the clan and the season, never by a random draw.
 import { STAGE_ORDER } from './constants';
-import { wallRingTiles } from './cityPlan';
+import { openGateSites, wallRingTiles } from './cityPlan';
 import { eraOf, nextEraProblem } from './eras';
 import { capitalsJoined, capitals, wayComponents } from './realmGoal';
 import { getRelation, distanceBetweenClans } from './diplomacy';
@@ -37,6 +37,8 @@ export interface PlanContext {
   capitalName: string;
   hasBlueprint: boolean;
   wallRing: number;
+  /** Street crossings of the wall ring still without a gatehouse (blueprint towns), or 4 - gatehouses otherwise. */
+  openGates: number;
   openGrass: number;
   activeClearings: number;
   settlements: number;
@@ -186,7 +188,7 @@ export function planClanGoals(ctx: PlanContext): PlannedGoal[] {
   if ((ctx.tenseOrBorder || t.openness < 45 || wantsDefences) && ctx.stageOrd >= 1) {
     const tasks: BuildingType[] = [];
     if (wantsDefences) {
-      if (n('gatehouse') < 4) tasks.push('gatehouse');
+      if (ctx.openGates > 0) tasks.push('gatehouse');
       if (n('wall') < ctx.wallRing && stock.wood >= 140) tasks.push('wall');
       if (ctx.stageOrd >= 2 && n('watchtower') < (ctx.hasTenseNeighbor ? 2 : 1)) tasks.push('watchtower');
     }
@@ -341,6 +343,7 @@ export function gatherPlanContext(world: WorldState, clan: Clan, capital: Settle
     capitalName: capital.name,
     hasBlueprint: !!capital.blueprint,
     wallRing: wallRingTiles(world, capital).length,
+    openGates: capital.blueprint ? openGateSites(world, capital, clan.id).length : Math.max(0, 4 - (counts.gatehouse ?? 0)),
     openGrass,
     activeClearings,
     settlements: Object.values(world.settlements).filter((s) => s.clanId === clan.id).length,

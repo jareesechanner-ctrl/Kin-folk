@@ -38,8 +38,10 @@ import {
   StitchPose,
   StitchRole,
   stitchTerrainProp,
+  drawClanStandard,
+  drawSiegeLadder,
 } from '../engine/stitchSprites';
-import { formationSlots } from '../engine/formations';
+import { formationSlots, splitIntoSquads, squadOffset, SQUAD_UNIT } from '../engine/formations';
 import { drawProceduralRoad, roadMask } from '../engine/roads';
 import { isPastureFarm } from '../sim/ecology';
 import { canFieldSiegeEngines } from '../sim/eras';
@@ -50,6 +52,7 @@ import { getBattleForces, getClanUnitType } from '../sim/war';
 import {
   ArmyUnitType,
   BuildingInstance,
+  Clan,
   TimeSpeed,
   CreatorToolMode,
   MapOverlayMode,
@@ -1772,6 +1775,36 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
       }
 
       // 4. Marching armies & Watchable Live Battles!
+      // Ground-projected rings (iso ellipses) and torch flames for the battle scenes
+      const groundRing = (x: number, y: number, rx: number, color: string, width = 1.6, dash?: number[]) => {
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        if (dash) ctx.setLineDash(dash);
+        ctx.beginPath();
+        ctx.ellipse(x, y, rx, rx / 2, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      };
+      const torch = (x: number, y: number) => {
+        const f = Math.sin(elapsed * 17 + x) * 0.5 + 0.5;
+        ctx.save();
+        const glow = ctx.createRadialGradient(x, y, 0, x, y, 14);
+        glow.addColorStop(0, `rgba(255, 170, 60, ${0.45 + f * 0.2})`);
+        glow.addColorStop(1, 'rgba(255, 120, 30, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(x - 14, y - 14, 28, 28);
+        ctx.fillStyle = '#ffd27a';
+        ctx.beginPath();
+        ctx.ellipse(x, y - 1, 1.6, 3 + f, 0, 0, Math.PI * 2);
+        ctx.fill();
+        for (let k = 0; k < 3; k++) {
+          const t = (elapsed * 1.3 + k * 0.33 + x * 0.01) % 1;
+          ctx.fillStyle = `rgba(255, 200, 90, ${1 - t})`;
+          ctx.fillRect(x + Math.sin(t * 9 + k) * 3, y - 4 - t * 16, 1.4, 1.4);
+        }
+        ctx.restore();
+      };
       for (const army of w.armies) {
         const clan = w.clans[army.clanId];
         if (!clan) continue;
@@ -1834,28 +1867,79 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         const dxCenter = wallPoint ? wallPoint.ox + 64 : ax;
         const dyCenter = wallPoint ? wallPoint.oy + 76 : ay;
         const drawFormation = (ids: string[], x: number, y: number, unit: ArmyUnitType,
-          color: string, gear: number, side: number) => {
-          // Readable formations: phalanx, archer arc or cavalry wedge, each soldier y-sorted on its own
+          color: string, gear: number, side: number, ownerClan?: Clan) => {
+          // Bannered squads (vanguard, archers, cavalry, wizards, commander), each in its own formation:
+          // loose on the march, closing into a shield wall and firing line on contact
           const alive = ids.filter((id) => w.people[id]?.alive);
           const faceSign = isFighting ? -side : (va.facing < 0 ? -1 : 1);
+          const contact = isFighting && phase !== 'rout';
           const melee = isFighting && phase === 'clash' ? stagger : 0;
-          formationSlots(alive.length, unit, faceSign, melee).forEach(({ dx, dy, index: k }) => {
-            const id = alive[k];
-            const person = w.people[id];
-            const sx = x + dx;
-            const sy = y + dy;
-            const fighting = isFighting && phase === 'clash';
-            const marching = va.moving || phase === 'clash';
-            const swing = Math.sin(elapsed * 9 + k * 0.8) > 0;
-            drawStylizedPerson(sx, sy, {
-              stitchRole: stitchRoleFor(person, unit),
-              pose: fighting ? (swing ? 'work' : 'idle') : marching ? (swing ? 'walk1' : 'walk2') : 'idle',
-              clanColor: color, job: 'warrior', gender: person.gender, weaponTier: gear, unitType: unit,
-              moving: va.moving || phase === 'clash', attacking: isFighting && phase === 'clash',
-              phase: isFighting ? elapsed * 12 + k * 0.47 : gait,
-              facing: isFighting ? -side : va.facing,
+          const squads = splitIntoSquads(alive, ownerClan?.era ?? 1, unit);
+          for (const squad of squads) {
+            const off = squadOffset(squad.role, faceSign, contact);
+            const sqUnit = squad.role === 'vanguard' ? (unit === 'Archers' || unit === 'Mounted Riders' ? 'Spear Levy' : unit) : SQUAD_UNIT[squad.role];
+            const spread = squad.role === 'vanguard' ? (contact ? 0.78 : 1.3) : contact ? 0.95 : 1.3;
+            const slots = formationSlots(squad.ids.length, sqUnit, faceSign, squad.role === 'vanguard' ? melee : 0, spread);
+            let lead: { x: number; y: number } | null = null;
+            slots.forEach(({ dx, dy, index: k }) => {
+              const id = squad.ids[k];
+              const person = w.people[id];
+              if (!person) return;
+              const fighting = isFighting && phase === 'clash';
+              // Exaggerated lunge for the front rank in melee
+              const pulse = fighting && squad.role === 'vanguard' ? Math.max(0, Math.sin(elapsed * 6 + k * 1.3)) : 0;
+              const sx = x + off.dx + dx + faceSign * pulse * 5;
+              const sy = y + off.dy + dy + pulse * 2.5;
+              // Dark oval contact shadow
+              ctx.fillStyle = 'rgba(15, 12, 10, 0.32)';
+              ctx.beginPath();
+              ctx.ellipse(sx, sy + 1, squad.role === 'cavalry' ? 10 : 6, squad.role === 'cavalry' ? 3.4 : 2.4, 0, 0, Math.PI * 2);
+              ctx.fill();
+              const marching = va.moving || phase === 'clash';
+              const swing = Math.sin(elapsed * 9 + k * 0.8) > 0;
+              const role: StitchRole | undefined = squad.role === 'wizards' ? { sheet: 'warband', role: 'wizard' }
+                : squad.role === 'commander' ? { sheet: 'nobles', role: person.gender === 'F' ? 'queen' : 'king' }
+                  : stitchRoleFor(person, sqUnit);
+              drawStylizedPerson(sx, sy, {
+                stitchRole: role,
+                pose: fighting ? (swing ? 'work' : 'idle') : marching ? (swing ? 'walk1' : 'walk2') : 'idle',
+                clanColor: color, job: 'warrior', gender: person.gender, weaponTier: gear, unitType: sqUnit,
+                moving: va.moving || phase === 'clash', attacking: fighting,
+                phase: isFighting ? elapsed * 12 + k * 0.47 : gait,
+                facing: isFighting ? -side : va.facing,
+              });
+              if (squad.role === 'vanguard') {
+                // Clan-coloured shield on the leading arm
+                ctx.fillStyle = color;
+                ctx.strokeStyle = '#141312';
+                ctx.lineWidth = 0.8;
+                ctx.beginPath();
+                ctx.ellipse(sx + faceSign * 4, sy - 7, 2.6, 3.6, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+              }
+              if (pulse > 0.75) {
+                // Swing arc of the strike
+                ctx.strokeStyle = 'rgba(255, 248, 230, 0.75)';
+                ctx.lineWidth = 1.4;
+                ctx.beginPath();
+                ctx.arc(sx + faceSign * 6, sy - 10, 8, faceSign > 0 ? -1.2 : Math.PI - 0.3, faceSign > 0 ? 0.3 : Math.PI + 1.2);
+                ctx.stroke();
+              }
+              if (!lead || sy < lead.y) lead = { x: sx, y: sy };
             });
-          });
+            // War standard on the squad lead; the commander carries the larger royal banner
+            const l = lead as { x: number; y: number } | null;
+            if (l) drawClanStandard(ctx, squad.role === 'commander' ? 'royal' : 'standard', l.x - faceSign * 5, l.y,
+              color, squad.role === 'commander' ? 0.17 : 0.13, Math.sin(elapsed * 2.2 + l.x * 0.05));
+            // Morale / rally pulse from the commander while the army rallies (gold when morale runs high)
+            if (l && squad.role === 'commander' && isFighting && phase === 'rally') {
+              const t = (elapsed * 0.9) % 1;
+              groundRing(l.x, l.y, 14 + t * 46, (army.morale ?? 50) >= 70 ? `rgba(234, 179, 8, ${0.7 * (1 - t)})` : `rgba(34, 211, 238, ${0.7 * (1 - t)})`, 2);
+            }
+            // Torchlight among the ranks in winter
+            if (l && w.season === 'Winter' && (squad.role === 'commander' || squad.role === 'vanguard')) torch(l.x + faceSign * 8, l.y - 14);
+          }
         };
         // Gold marker frame on the ground under an active battle
         if (isFighting) drawMarker(ctx, 'marker_frame', ax, ay + 20, 0.9, undefined, 0.55 + Math.sin(elapsed * 3) * 0.25);
@@ -1883,7 +1967,10 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               ax + attOffsetX + back * 24, ay + 18, 0.6, towardWall);
           }
         }
-        drawFormation(army.warriorIds, ax + attOffsetX, ay + 10, army.unitType, clan.color, clan.weaponTier || 0, -1);
+        // Engagement ring: amber while closing on the enemy, red once the lines meet
+        if (isFighting) groundRing(ax + attOffsetX, ay + 12, 64, `rgba(220, 38, 38, ${0.45 + Math.sin(elapsed * 4) * 0.2})`, 2);
+        else if (army.state === 'marching' && Math.hypot(army.targetR - army.r, army.targetC - army.c) <= 3) groundRing(ax, ay + 12, 58, 'rgba(245, 158, 11, 0.55)', 1.6);
+        drawFormation(army.warriorIds, ax + attOffsetX, ay + 10, army.unitType, clan.color, clan.weaponTier || 0, -1, clan);
         if (engines) {
           // Battering ram rolled up to the wall, and a siege tower pushed against it beside the ram
           const ramX = ax + attOffsetX + (dxCenter - ax) * 0.45;
@@ -1930,35 +2017,85 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           ctx.strokeRect(ax + 4, ay - 28, 9, 6);
         }
 
-        // Banner pole & count badge
-        ctx.strokeStyle = '#141312';
-        ctx.lineWidth = 2.6;
-        ctx.beginPath();
-        ctx.moveTo(ax + attOffsetX, ay + 2);
-        ctx.lineTo(ax + attOffsetX, ay - 30);
-        ctx.stroke();
-        ctx.strokeStyle = '#f8fafc';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-
+        // Head-count badge beside the army (the squads carry their own standards)
         ctx.fillStyle = clan.color;
-        ctx.fillRect(ax + attOffsetX, ay - 31, 24, 13);
+        ctx.fillRect(ax + attOffsetX - 12, ay + 26, 24, 12);
         ctx.strokeStyle = '#141312';
         ctx.lineWidth = 1;
-        ctx.strokeRect(ax + attOffsetX, ay - 31, 24, 13);
+        ctx.strokeRect(ax + attOffsetX - 12, ay + 26, 24, 12);
         ctx.fillStyle = '#ffffff';
         ctx.font = 'bold 9px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
-        ctx.fillText(String(army.warriorIds.length), ax + attOffsetX + 12, ay - 22);
+        ctx.fillText(String(army.warriorIds.length), ax + attOffsetX, ay + 35);
 
         if (isFighting && defClan) {
           const defUnitType = forces?.defUnit ?? getClanUnitType(w, defClan);
           if (!wallPoint) drawFormation(forces?.defWarriors.map(person => person.id) ?? [],
-            dxCenter + defOffsetX, dyCenter + 10, defUnitType, defClan.color, defClan.weaponTier || 0, 1);
-          ctx.fillStyle = '#292524';
-          ctx.fillRect(dxCenter + defOffsetX, dyCenter - 24, 2, 27);
-          ctx.fillStyle = defClan.color;
-          ctx.fillRect(dxCenter + defOffsetX, dyCenter - 25, 15, 8);
+            dxCenter + defOffsetX, dyCenter + 10, defUnitType, defClan.color, defClan.weaponTier || 0, 1, defClan);
+          if (wallPoint) {
+            // Wall-top defence: archers (and wizards in the High era) stand on the wall walk, raised above the
+            // ground; infantry put ladders to an intact stone wall; smoke rises from a breach
+            const wallB = w.grid[army.siegeWall!.r]?.[army.siegeWall!.c]?.building;
+            const onWall = (forces?.defWarriors ?? []).slice(0, 4);
+            const wallTop = dyCenter - 24;
+            onWall.forEach((person, k) => {
+              const ox2 = dxCenter + (k - (onWall.length - 1) / 2) * 11;
+              const oy2 = wallTop + (k - (onWall.length - 1) / 2) * -5.5;
+              const wizard = (defClan.era ?? 1) >= 4 && k === onWall.length - 1;
+              drawStylizedPerson(ox2, oy2, {
+                stitchRole: wizard ? { sheet: 'warband', role: 'wizard' } : { sheet: 'folk', role: 'archer' },
+                pose: Math.sin(elapsed * 5 + k) > 0 ? 'work' : 'idle', clanColor: defClan.color, job: 'warrior',
+                gender: person.gender, weaponTier: defClan.weaponTier || 0, unitType: 'Archers', attacking: true,
+                phase: elapsed * 10 + k, facing: towardWall ? -1 : 1,
+              });
+              if (wizard) {
+                // Spell bolt arcing from the wall walk into the attackers
+                const t = (elapsed * 1.4 + k * 0.3) % 1;
+                ctx.fillStyle = `rgba(167, 139, 250, ${1 - t * 0.6})`;
+                ctx.beginPath();
+                ctx.arc(ox2 + (ax - ox2) * t, oy2 - 8 + (ay - oy2) * t - Math.sin(t * Math.PI) * 18, 2.6, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              if (w.season === 'Winter' && k === 0) torch(ox2 + 6, oy2 - 12);
+            });
+            if (onWall.length) drawClanStandard(ctx, 'standard', dxCenter + 18, wallTop + 2, defClan.color, 0.12, Math.sin(elapsed * 2));
+            const intactStone = wallB && !wallB.breached && (wallB.wallTier ?? 1) >= 2;
+            if (intactStone && !engines) {
+              for (const [k, lean] of [[-1, true], [1, false]] as const) {
+                const lx = dxCenter + k * 15 + (towardWall ? -8 : 8);
+                const ly = dyCenter + 8;
+                drawSiegeLadder(ctx, lx, ly, towardWall ? lean : !lean);
+                // A climber working up the ladder
+                const t = (elapsed * 0.45 + (k + 1) * 0.4) % 1;
+                drawStylizedPerson(lx + (towardWall ? 1 : -1) * t * 6, ly - t * 26, {
+                  stitchRole: { sheet: 'villager', role: 'spearman' }, pose: Math.sin(elapsed * 8) > 0 ? 'walk1' : 'walk2',
+                  clanColor: clan.color, job: 'warrior', gender: 'M', weaponTier: clan.weaponTier || 0, phase: elapsed * 8,
+                  moving: true, facing: towardWall ? 1 : -1,
+                });
+              }
+            }
+            if (wallB?.breached || army.breachedWall) {
+              for (let k = 0; k < 6; k++) {
+                const t = (elapsed * 0.35 + k / 6) % 1;
+                ctx.fillStyle = `rgba(70, 66, 62, ${0.38 * (1 - t)})`;
+                ctx.beginPath();
+                ctx.arc(dxCenter + Math.sin(k * 2.1 + t * 3) * 8, dyCenter - 4 - t * 46, 5 + t * 9, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
+          } else {
+            drawClanStandard(ctx, 'standard', dxCenter + defOffsetX, dyCenter + 4, defClan.color, 0.13, Math.sin(elapsed * 2.1));
+          }
+          // Heavy-impact shockwave where the catapult's boulder lands: a dark ink sweep and a spark
+          if (engines && throwT > 0.5) {
+            const t = (throwT - 0.5) * 2;
+            groundRing(dxCenter, dyCenter + 6, 10 + t * 40, `rgba(20, 16, 12, ${0.75 * (1 - t)})`, 3 * (1 - t) + 0.5);
+            if (t < 0.3) { ctx.fillStyle = '#fff4c2'; ctx.fillRect(dxCenter - 1.5, dyCenter - 10, 3, 3); }
+          }
+          // Volley reticle: dashed target ring where the archers' arrows will fall
+          if (phase === 'volley' && (army.unitType === 'Archers' || splitIntoSquads(army.warriorIds, clan.era ?? 1, army.unitType).some((q) => q.role === 'archers'))) {
+            groundRing(dxCenter + defOffsetX, dyCenter + 12, 26 + Math.sin(elapsed * 5) * 2, 'rgba(250, 250, 249, 0.8)', 1.4, [4, 3]);
+          }
 
           // Phase 2 (Volley): Parabolic arrow volleys with crisp white pixel trails
           if (phase === 'volley' || phase === 'clash') {

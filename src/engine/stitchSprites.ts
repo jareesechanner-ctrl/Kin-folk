@@ -604,6 +604,61 @@ export function drawAmbient(
   return drawStitchFrame(ctx, sheet, `${kind}${i}`, x, y, scale, flip);
 }
 
+/** White standard cloth recoloured to the clan colour (pole and gilt finials keep their own colours). */
+function standardLayer(name: string, color: string): HTMLCanvasElement | null {
+  const key = `standards|${name}|${color}`;
+  const hit = tintCache.get(key);
+  if (hit) return hit;
+  const f = frameOf('standards', name);
+  if (!f || typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = f.w;
+  c.height = f.h;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  if (!g) return null;
+  g.drawImage(images.standards, f.x, f.y, f.w, f.h, 0, 0, f.w, f.h);
+  const img = g.getImageData(0, 0, f.w, f.h);
+  const d = img.data;
+  const [cr, cg, cb] = hexRgb(color);
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], gg = d[i + 1], b = d[i + 2];
+    const lum = r * 0.3 + gg * 0.59 + b * 0.11;
+    if (!d[i + 3] || Math.max(r, gg, b) - Math.min(r, gg, b) > 30 || lum < 110) { d[i + 3] = 0; continue; }
+    const shade = Math.min(1.25, Math.max(0.45, lum / 215));
+    d[i] = Math.min(255, cr * shade);
+    d[i + 1] = Math.min(255, cg * shade);
+    d[i + 2] = Math.min(255, cb * shade);
+  }
+  g.putImageData(img, 0, 0);
+  tintCache.set(key, c);
+  return c;
+}
+
+/**
+ * A tall war standard (squad leads) or the larger royal banner (kings and captains) in the clan's colour,
+ * planted with its foot at (x, y). The cloth sways gently.
+ */
+export function drawClanStandard(
+  ctx: CanvasRenderingContext2D, kind: 'standard' | 'royal', x: number, y: number, color: string,
+  scale = 0.16, sway = 0,
+): boolean {
+  const f = frameOf('standards', kind);
+  if (!f) return false;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(sway * 0.03);
+  ctx.drawImage(images.standards, f.x, f.y, f.w, f.h, -f.ax * scale, -f.ay * scale, f.w * scale, f.h * scale);
+  const layer = standardLayer(kind, color);
+  if (layer) ctx.drawImage(layer, -f.ax * scale, -f.ay * scale, f.w * scale, f.h * scale);
+  ctx.restore();
+  return true;
+}
+
+/** A siege ladder leaning on a wall, its foot at (x, y). */
+export function drawSiegeLadder(ctx: CanvasRenderingContext2D, x: number, y: number, leanRight: boolean, scale = 0.11): boolean {
+  return drawStitchFrame(ctx, 'standards', leanRight ? 'ladder_r' : 'ladder_l', x, y, scale);
+}
+
 /**
  * Markers from the map-markers sheet, anchored on the ground at (x, y): a clan banner whose grey cloth
  * takes the clan colour, a carved border post, the gold battle-marker frame and a war camp.

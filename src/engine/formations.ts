@@ -23,14 +23,14 @@ const ISO = 1 / Math.hypot(1, 0.5);
  * Slots for `count` soldiers. facing is +1 (towards screen right) or -1. melee 0..1 loosens the
  * formation into duels as the lines close. Returned back to front (painter's order).
  */
-export function formationSlots(count: number, unit: ArmyUnitType | undefined, facing: number, melee = 0): Slot[] {
+export function formationSlots(count: number, unit: ArmyUnitType | undefined, facing: number, melee = 0, spread = 1): Slot[] {
   const kind = formationKind(unit);
   // Forward and lateral unit vectors in screen space (2:1 isometric)
   const fx = facing * ISO, fy = facing * 0.5 * ISO;
   const lx = -ISO, ly = 0.5 * ISO;
   const out: Slot[] = [];
   const place = (index: number, lateral: number, forward: number) => {
-    out.push({ index, dx: lx * lateral + fx * forward, dy: ly * lateral + fy * forward });
+    out.push({ index, dx: (lx * lateral + fx * forward) * spread, dy: (ly * lateral + fy * forward) * spread });
   };
   if (kind === 'phalanx') {
     const perRank = Math.ceil(count / 2);
@@ -61,4 +61,54 @@ export function formationSlots(count: number, unit: ArmyUnitType | undefined, fa
     }
   }
   return out.sort((a, b) => a.dy - b.dy);
+}
+
+// ---------- Bannered squads ----------
+// An army takes the field as up to five squads, each under its own standard:
+//   vanguard  spear and shield line at the front (tightens into a shield wall on contact)
+//   archers   a firing line behind the vanguard
+//   cavalry   a wedge out on the flank (Kingdom & Siege era onward)
+//   wizards   support behind the archers (High & Arcane era only)
+//   commander the captain, or the king when the clan leader rides out, under the larger royal banner
+
+export type SquadRole = 'vanguard' | 'archers' | 'cavalry' | 'wizards' | 'commander';
+export interface Squad { role: SquadRole; ids: string[] }
+
+/** Split the army's warriors into squads, deterministically, by size, era and the army's main arm. */
+export function splitIntoSquads(ids: string[], era: number, unit: ArmyUnitType | undefined): Squad[] {
+  const rest = [...ids];
+  const squads: Squad[] = [];
+  if (rest.length >= 4) squads.push({ role: 'commander', ids: rest.splice(0, 1) });
+  const n = rest.length;
+  const wizards = era >= 4 ? Math.min(2, Math.floor(n / 6)) : 0;
+  const cavalry = era >= 3 && n >= 6 ? Math.round(n * (unit === 'Mounted Riders' ? 0.5 : 0.25)) : 0;
+  const archers = n >= 4 ? Math.round(n * (unit === 'Archers' ? 0.6 : 0.3)) : 0;
+  // Take k from the back of the column, always leaving at least one for the vanguard
+  const take = (k: number) => {
+    const m = Math.min(k, rest.length - 1);
+    return m > 0 ? rest.splice(rest.length - m, m) : [];
+  };
+  if (wizards) squads.push({ role: 'wizards', ids: take(wizards) });
+  if (cavalry) squads.push({ role: 'cavalry', ids: take(cavalry) });
+  if (archers) squads.push({ role: 'archers', ids: take(archers) });
+  squads.push({ role: 'vanguard', ids: rest });
+  return squads.filter((s) => s.ids.length);
+}
+
+/** The unit drawn and the formation used for each squad. */
+export const SQUAD_UNIT: Record<SquadRole, ArmyUnitType> = {
+  vanguard: 'Spear Levy', archers: 'Archers', cavalry: 'Mounted Riders', wizards: 'Archers', commander: 'Spear Levy',
+};
+
+/**
+ * Where a squad stands relative to the army's anchor, in screen pixels: forward along the facing, lateral along
+ * the front. Marching columns stand loose (x1.3), squads close up on contact (x0.85).
+ */
+export function squadOffset(role: SquadRole, facing: number, contact: boolean): { dx: number; dy: number } {
+  const [lateral, forward] = {
+    vanguard: [0, 0], archers: [0, -30], cavalry: [40, -8], wizards: [-14, -46], commander: [-30, -20],
+  }[role];
+  const k = contact ? 0.85 : 1.3;
+  const fx = facing * ISO, fy = facing * 0.5 * ISO, lx = -ISO, ly = 0.5 * ISO;
+  return { dx: (lx * lateral + fx * forward) * k, dy: (ly * lateral + fy * forward) * k };
 }

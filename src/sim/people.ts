@@ -4,6 +4,7 @@ import { canCloseFortification } from './buildings';
 import { postJobBoard, siteSlots, staffJobBoard } from './jobBoard';
 import { markLogged } from './forest';
 import { arriveAtFair } from './fair';
+import { fishCatch, fishingWaterBeside, FISHERS_PER_DOCK } from './water';
 import {
   ALL_TRAITS,
   BUILDINGS,
@@ -226,6 +227,10 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
   const mines = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'mine' || b.type === 'quarry'));
   const smithies = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'smithy' || b.type === 'steel_mill'));
   const markets = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'market' || b.type === 'docks'));
+  // Fishers row out from each finished dock to the water beside it, a few to a dock
+  const fishingSpots = clanBuildings.filter((b) => b.stage === 'complete' && b.type === 'docks')
+    .flatMap((b) => { const w = fishingWaterBeside(world, b.r, b.c); return w ? [{ r: w.r, c: w.c }] : []; });
+  const fishersAt = new Map<string, number>();
   const healers = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'healer_hut' || b.type === 'hospital'));
   const temples = clanBuildings.filter((b) => b.stage === 'complete' && b.type === 'temple');
   const barracks = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'barracks' || b.type === 'watchtower'));
@@ -352,6 +357,11 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
       const sm = rng.pick(smithies);
       roleOptions.push({ item: { job: 'smith', tile: { r: sm.r, c: sm.c } }, weight: way === 'Smiths' ? 32 : 12 });
     }
+    const openWater = fishingSpots.filter((w) => (fishersAt.get(`${w.r},${w.c}`) ?? 0) < FISHERS_PER_DOCK);
+    if (openWater.length > 0) {
+      const w = rng.pick(openWater);
+      roleOptions.push({ item: { job: 'fisher', tile: w }, weight: way === 'Seafarers' ? 44 : way === 'Hunters' ? 26 : 22 });
+    }
     if (markets.length > 0) {
       const mk = rng.pick(markets);
       roleOptions.push({ item: { job: 'trader', tile: { r: mk.r, c: mk.c } }, weight: way === 'Traders' || way === 'Seafarers' ? 40 : 16 });
@@ -380,6 +390,7 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
       const chosen = rng.weightedPick(roleOptions);
       p.job = chosen.job;
       p.workTile = chosen.tile;
+      if (chosen.job === 'fisher') fishersAt.set(`${chosen.tile.r},${chosen.tile.c}`, (fishersAt.get(`${chosen.tile.r},${chosen.tile.c}`) ?? 0) + 1);
     } else if (s) {
       // Gather from natural nearby land
       p.job = way === 'Miners' ? 'miner' : way === 'Hunters' ? 'woodcutter' : 'farmer';
@@ -508,7 +519,7 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
     const workTile = p.workTile ? world.grid[p.workTile.r]?.[p.workTile.c] : null;
     const localWork = workTile && (workTile.clearingTask || p.job === 'builder' || p.job === 'miner');
     const atWork = !workTile || Math.abs(workTile.r - p.pos.r) + Math.abs(workTile.c - p.pos.c) <= (localWork ? 1 : 0);
-    const requiresPresence = localWork || p.job === 'trader';
+    const requiresPresence = localWork || p.job === 'trader' || p.job === 'fisher';
     if (p.age >= 16 && !isMarching && !p.expedition && p.illnessDays <= 0 && (!requiresPresence || atWork)) {
       const industryMult = 0.8 + (clan.temperament.industry / 100) * 0.5;
       const traitMult = p.traits.includes('Lazy') ? 0.8 : p.traits.includes('Clever') || p.traits.includes('Stoic') ? 1.2 : 1.0;
@@ -605,6 +616,10 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
             clan.weaponProgress = (clan.weaponProgress || 0) + 0.8 * eff;
           }
         }
+      } else if (p.job === 'fisher') {
+        // Out in the skiff on the water beside the dock; the catch thins in winter, fished through the ice
+        foodProducedToday += fishCatch(world, eff, clan.culture.wayOfLife === 'Seafarers') * sfx.foodYieldMult;
+        if (rng.chance(0.004)) p.speechBubble = { text: world.season === 'Winter' ? 'Cold work through the ice.' : 'The nets are full today!', expiresDay: world.totalDays + 2, tone: 'positive' };
       } else if (p.job === 'trader') {
         const wayBonus = clan.culture.wayOfLife === 'Traders' || clan.culture.wayOfLife === 'Seafarers' ? 1.35 : 1.0;
         clan.stockpile.gold += 0.45 * eff * wayBonus;
@@ -814,7 +829,7 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
 
     if (!isMarching) {
       const positionTile = world.grid[Math.round(p.pos.r)]?.[Math.round(p.pos.c)];
-      const opts = { moverClanId: p.clanId, boat: p.job === 'trader' || (!!positionTile && isDeepWater(positionTile)),
+      const opts = { moverClanId: p.clanId, boat: p.job === 'trader' || p.job === 'fisher' || (!!positionTile && isDeepWater(positionTile)),
         // Traders ford rivers; anyone left standing in one (a trip ended mid-crossing) wades out
         wade: !!p.tradeTrip || !!p.fairTrip || positionTile?.terrain === 'river',
         // Commuters keep to the streets; builders, miners and clearers head straight for their site

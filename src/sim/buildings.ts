@@ -7,6 +7,7 @@ import { blocksTileEditing, findGridPath, NEIGHBOURS, tileMoveCost } from './pat
 import { BUILDINGS, HOUSE_TIERS, ROAD_COSTS, ROAD_ERA, STAGE_ORDER, TERRAIN_INFO, WALL_TIERS } from './constants';
 import { addEvent, getSettlementPeople, nextId } from './people';
 import { clearForBuilding } from './forest';
+import { dockSiteOk } from './water';
 import {
   BuildingInstance,
   RoadTier,
@@ -82,7 +83,6 @@ export function canPlaceBuilding(
     (tile.building.type === 'farm' || tile.building.type === 'watchtower') && inRingedWallLine(world, tile);
   if (tile.building && !gateOnRoad && !wallOverPlot) return { ok: false, reason: 'Tile already occupied by a building' };
 
-  const nearby = NEIGHBOURS.map(([dr, dc]) => world.grid[r + dr]?.[c + dc]);
   // Open borders (a land pact or Blood Pact) let a clan carry its road across the other's land
   const passage = (type === 'road' || type === 'bridge') && !!tile.ownerClanId &&
     !!world.relations[relationKey(clanId, tile.ownerClanId)]?.openBorders;
@@ -97,8 +97,8 @@ export function canPlaceBuilding(
     const problem = extractionSiteProblem(world, r, c);
     if (problem) return { ok: false, reason: problem };
   }
-  if (type === 'docks' && tile.terrain !== 'coast' && !nearby.some(t => t?.terrain === 'lake')) {
-    return { ok: false, reason: 'Docks require coast or land beside a lake' };
+  if (type === 'docks' && !dockSiteOk(world, r, c)) {
+    return { ok: false, reason: 'Docks need the coast, or land beside a river or lake' };
   }
 
   const spec = BUILDINGS[type];

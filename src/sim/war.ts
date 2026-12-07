@@ -1,3 +1,4 @@
+import { seaRaidRoute } from './water';
 import { abandonClanLand, refugeHaven } from './lifecycle';
 import { canFieldCavalry } from './eras';
 import { BUILDINGS, SEASON_EFFECTS, TERRAIN_INFO, WALL_TIERS, WEAPON_TIERS } from './constants';
@@ -68,6 +69,9 @@ export function launchArmy(
   const route = pairs.find(({ o, t }) => findGridPath(world, o.centerR, o.centerC, t.centerR, t.centerC, opts, true).length > 0);
   if (!route) return null;
   const origin = route.o, target = route.t;
+  // With docks at both ends a war band may take to the longships, if the voyage beats the march (a siege host
+  // with its engines goes by land)
+  const embark = mission !== 'siege' ? seaRaidRoute(world, attacker.id, origin, target) : null;
 
   const deployed = new Set(world.armies.flatMap(a => a.warriorIds));
   const adults = getClanPeople(world, attacker.id).filter(
@@ -100,8 +104,9 @@ export function launchArmy(
     unitType,
     warriorIds: chosen.map((p) => p.id),
     commanderId: commander?.id,
-    r: origin.centerR,
-    c: origin.centerC,
+    byWater: !!embark || undefined,
+    r: embark ? embark.r : origin.centerR,
+    c: embark ? embark.c : origin.centerC,
     targetR: target.centerR,
     targetC: target.centerC,
     morale: Math.min(100, 70 + Math.floor(attacker.temperament.aggression * 0.2)),
@@ -120,11 +125,13 @@ export function launchArmy(
   world.armies.push(army);
   addEvent(world, {
     category: 'war',
-    title: `${attacker.name} marches on ${target.name}`,
-    description: `${chosen.length} ${unitType} of ${attacker.name} departed ${origin.name} on a ${finalMission} against ${target.name}${commander ? `, led by ${commander.name}` : ''}.`,
+    title: embark ? `${attacker.name}'s longships sail on ${target.name}` : `${attacker.name} marches on ${target.name}`,
+    description: embark
+      ? `${chosen.length} ${unitType} of ${attacker.name} put out from the docks of ${origin.name} by longship to ${finalMission === 'raid' ? 'raid' : 'fall on'} ${target.name}${commander ? `, led by ${commander.name}` : ''}.`
+      : `${chosen.length} ${unitType} of ${attacker.name} departed ${origin.name} on a ${finalMission} against ${target.name}${commander ? `, led by ${commander.name}` : ''}.`,
     clanId: attacker.id,
-    r: origin.centerR,
-    c: origin.centerC,
+    r: embark ? embark.r : origin.centerR,
+    c: embark ? embark.c : origin.centerC,
   });
   return army;
 }
@@ -365,7 +372,10 @@ export function stepArmiesDaily(world: WorldState, rng: SeededRNG) {
     const target = world.settlements[army.targetSettlementId];
     if (army.state !== 'returning' && target?.clanId !== army.targetClanId) recallArmy(world, army);
     const mounted = army.unitType === 'Mounted Riders';
-    const opts = { moverClanId: army.clanId, mounted, wade: true };
+    // Longship raiders keep to the water there and back, landing at docks; everyone else marches, fording rivers
+    const opts = army.byWater
+      ? { moverClanId: army.clanId, mounted, boat: true }
+      : { moverClanId: army.clanId, mounted, wade: true };
     const here = world.grid[Math.round(army.r)]?.[Math.round(army.c)];
     if (here?.terrain === 'marsh') army.morale = Math.max(0, army.morale - 2);
     // Winter in the field, away from their own hearths, wears an army down

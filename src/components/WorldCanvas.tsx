@@ -1,4 +1,5 @@
 import { isBridge, isDeepWater, NEIGHBOURS, tileMoveCost } from '../sim/pathfinding';
+import { onTheWater } from '../sim/water';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
@@ -1159,11 +1160,16 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         peopleAtDepth.set(depth, layer);
         layer.push({ feet: py, paint: () => {
           const travelTile = w.grid[Math.round(vp.r)]?.[Math.round(vp.c)];
-          if (travelTile && isDeepWater(travelTile)) {
-            ctx.fillStyle = '#78350f';
-            ctx.beginPath();
-            ctx.ellipse(px, py + 3, 8, 3, 0, 0, Math.PI * 2);
-            ctx.fill();
+          // Afloat: a skiff under anyone crossing deep water, and under fishers out on the river or lake
+          if (travelTile && (isDeepWater(travelTile) ||
+              (person.job === 'fisher' && (travelTile.terrain === 'river' || travelTile.terrain === 'lake')))) {
+            const bob = Math.sin(elapsed * 1.6 + person.id.length) * 1.2;
+            if (!drawStitchFrame(ctx, 'boats', person.id.length % 2 ? 'skiff_a' : 'skiff_b', px, py + 8 + bob, 0.5, vp.facing < 0)) {
+              ctx.fillStyle = '#78350f';
+              ctx.beginPath();
+              ctx.ellipse(px, py + 3, 8, 3, 0, 0, Math.PI * 2);
+              ctx.fill();
+            }
           }
           const unit = person.job === 'warrior' ? getClanUnitType(w, clan) : undefined;
           const atWork = !distMoving && !!person.workTile &&
@@ -2008,6 +2014,12 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         // Engagement ring: amber while closing on the enemy, red once the lines meet
         if (isFighting) groundRing(ax + attOffsetX, ay + 12, 64, `rgba(220, 38, 38, ${0.45 + Math.sin(elapsed * 4) * 0.2})`, 2);
         else if (army.state === 'marching' && Math.hypot(army.targetR - army.r, army.targetC - army.c) <= 3) groundRing(ax, ay + 12, 58, 'rgba(245, 158, 11, 0.55)', 1.6);
+        // Raiders under sail: their longships carry the war band across the water
+        if (!isFighting && onTheWater(w.grid[Math.round(va.r)]?.[Math.round(va.c)])) {
+          const flipShip = army.targetC - army.c - (army.targetR - army.r) < 0;
+          drawAmbient(ctx, 'longship', ax - 14, ay + 20, elapsed, true, flipShip);
+          if (army.warriorIds.length > 5) drawAmbient(ctx, 'longship', ax + 18, ay + 30, elapsed + 0.4, true, flipShip);
+        }
         drawFormation(army.warriorIds, ax + attOffsetX, ay + 10, army.unitType, clan.color, clan.weaponTier || 0, -1, clan);
         if (engines) {
           // Battering ram rolled up to the wall, and a siege tower pushed against it beside the ram

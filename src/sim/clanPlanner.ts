@@ -6,6 +6,7 @@
 // Goals: seat, housing, food, era milestones, industry, defence, civic, learning, martial, faith, streets, the
 // Realm road, uniting the realm, war, trade and expansion. Everything is deterministic: phrasing varies by a hash
 // of the clan and the season, never by a random draw.
+import { harbourSites } from './water';
 import { STAGE_ORDER } from './constants';
 import { openGateSites, wallRingTiles } from './cityPlan';
 import { eraOf, nextEraProblem } from './eras';
@@ -52,6 +53,8 @@ export interface PlanContext {
   leader: { name: string; traits: string[] } | null;
   /** Nearest founding seat not yet joined to ours by road (and not at war with us), if any. */
   roadTarget: string | null;
+  /** Towns of ours with a river, lake or shore at hand but no dock yet. */
+  harbourSites?: number;
 }
 
 export interface PlannedGoal {
@@ -125,6 +128,8 @@ export function planClanGoals(ctx: PlanContext): PlannedGoal[] {
   const short = Math.max(0, farmsWanted(pop) - n('farm'));
   const foodTasks: BuildingType[] = [];
   if (short > 0) foodTasks.push('farm');
+  // A town on the water fishes: a dock feeds as well as a field
+  if ((ctx.harbourSites ?? 0) > 0 && (foodLow || short > 0)) foodTasks.push('docks');
   if (!n('granary') && (ctx.season === 'Summer' || ctx.season === 'Autumn' || foodLow)) foodTasks.push('granary');
   const foodU = (foodTasks.length || foodLow ? 50 : 30) + short * 7 + (foodLow ? 35 : 0) + (ctx.season === 'Autumn' ? 5 : 0) + t.industry * 0.05;
   if (foodLow && foodPerHead < 4 && t.aggression >= 65 && t.openness < 45) {
@@ -176,7 +181,7 @@ export function planClanGoals(ctx: PlanContext): PlannedGoal[] {
     if (n('lumber_camp') < (pop >= 14 && stock.wood < pop * 6 ? 2 : 1)) tasks.push('lumber_camp');
     if (!n('quarry')) tasks.push('quarry');
     if (!n('mine') && (way === 'Miners' || way === 'Smiths' || pop >= 12)) tasks.push('mine');
-    if (!n('docks') && way === 'Seafarers') tasks.push('docks');
+    if ((ctx.harbourSites ?? 0) > 0 || (!n('docks') && way === 'Seafarers')) tasks.push('docks');
     if (!n('market') && (stock.wood > (40 + pop * 3) * 3 || stock.food > pop * 40)) tasks.push('market');
     add('industry', 52 + t.industry * 0.2 + (stock.wood < pop * 3 ? 10 : 0) - (tasks.length ? 0 : 20), way === 'Miners' ? 'ore' : 'timber', tasks,
       way === 'Miners' ? 'Gather ore & stone' : vary(ctx, 6, ['Gather timber & winter stores', 'Fell timber, cut stone', 'Stock the woodpiles']),
@@ -205,7 +210,7 @@ export function planClanGoals(ctx: PlanContext): PlannedGoal[] {
     if (!n('market') && (t.openness >= 45 || way === 'Traders')) civic.push('market');
     if (!n('tavern')) civic.push('tavern');
     if (ctx.stageOrd >= 2 && !n('workshop')) civic.push('workshop');
-    if (ctx.stageOrd >= 2 && !n('docks')) civic.push('docks');
+    if (ctx.stageOrd >= 2 && (ctx.harbourSites ?? 0) > 0) civic.push('docks');
     if (civic.length) add('civic', 44 + t.openness * 0.12 + t.industry * 0.05, 'town life', civic,
       vary(ctx, 8, ['Build market & workshop', 'Give the town a healer and a tavern', 'Make the town a place to live']),
       `Openness ${t.openness}, Values: ${values}`, 'economy');
@@ -354,6 +359,7 @@ export function gatherPlanContext(world: WorldState, clan: Clan, capital: Settle
     atWar: rivals.some((o) => bad(getRelation(world, clan.id, o.id).state)),
     leader: leader ? { name: leader.name, traits: [...leader.traits] } : null,
     roadTarget,
+    harbourSites: harbourSites(world, clan.id).length,
   };
 }
 

@@ -533,7 +533,7 @@ export const BUILDINGS: Record<BuildingType, BuildingSpec> = {
     unlockStage: 'Hamlet',
     allowedTerrains: ['coast', 'grassland', 'forest', 'hills', 'marsh'],
     housing: 0,
-    job: 'trader',
+    job: 'fisher',
     defense: 4,
     description: 'Fishing piers and sea-lanes for seafarers and coastal trade.',
   },

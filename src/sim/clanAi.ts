@@ -1,3 +1,4 @@
+import { clanDocks, dockSiteOk, fishingWaterBeside, HARBOUR_REACH, townHasWater } from './water';
 import { hasFoodSurplus } from './growth';
 import { FOLK_PER_TOWN, foundingStreets, HAMLET_REACH, HAMLET_SPACING, MAX_TOWNS, MIN_TOWN_SPACING, ringOf, spacedFromTowns, TOWN_REACH, wallRingTiles } from './cityPlan';
 import { findGridPath } from './pathfinding';
@@ -407,7 +408,7 @@ export function executeSelfBuild(
 }
 
 /** Buildings every town of a clan needs, raised in its hamlets as well as at the capital. */
-const SPREAD_BUILDINGS: BuildingType[] = ['house', 'farm', 'lumber_camp', 'mine', 'quarry', 'road', 'healer_hut', 'granary'];
+const SPREAD_BUILDINGS: BuildingType[] = ['house', 'farm', 'lumber_camp', 'mine', 'quarry', 'road', 'healer_hut', 'granary', 'docks'];
 
 function findBuildSpot(
   world: WorldState,
@@ -443,6 +444,8 @@ function findBuildSpot(
       if (type === 'lumber_camp' && tile.terrain === 'forest') score += 6;
       if (type === 'mine' && (tile.terrain === 'mountains' || tile.resource === 'iron' || tile.resource === 'gold')) score += 8;
       if (type === 'docks' && tile.terrain === 'coast') score += 8;
+      // A landing where no dock of ours stands yet
+      if (type === 'docks' && !clanDocks(world, clanId, true).some((d) => Math.hypot(d.r - r, d.c - c) <= HARBOUR_REACH + 1)) score += 8;
       if (type === 'road' && tile.terrain === 'river') score += 9;
       if ((type === 'wall' || type === 'watchtower' || type === 'gatehouse') && rivalCenters.length > 0) {
         const minRivalD = Math.min(...rivalCenters.map((rc) => Math.hypot(rc.r - r, rc.c - c)));
@@ -501,7 +504,10 @@ function tryFoundOutpost(
           }
         }
       }
+      // On the water a hamlet can fish as well as farm: settlers love a riverbank or lakeshore
+      const waterside = townHasWater(world, { centerR: r, centerC: c }, 2) ? 10 + (clan.culture.wayOfLife === 'Seafarers' ? 6 : 0) : 0;
       const score =
+        waterside +
         (tile.terrain === clan.homeTerrain ? 8 : 0) +
         (tile.terrain === 'grassland' ? 5 : 0) +
         nearMountainBonus +
@@ -565,12 +571,21 @@ function tryFoundOutpost(
     .sort((a, b) => ringOf(outpost, a.r, a.c) - ringOf(outpost, b.r, b.c))
     .find((t) => !!placeBuilding(world, t.r, t.c, 'house', clan.id, { instant: true, free: true }));
   if (plot) for (const m of movers) m.homeTile = { r: plot.r, c: plot.c };
+  // A fishing village: settlers on the water build their landing straight away and two of them take to the boats
+  const landing = townHasWater(world, outpost, 2) ? world.grid.flat()
+    .filter((t) => Math.hypot(t.r - outpost.centerR, t.c - outpost.centerC) <= HARBOUR_REACH && dockSiteOk(world, t.r, t.c))
+    .sort((a, b) => Math.hypot(a.r - outpost.centerR, a.c - outpost.centerC) - Math.hypot(b.r - outpost.centerR, b.c - outpost.centerC))
+    .find((t) => !!placeBuilding(world, t.r, t.c, 'docks', clan.id, { instant: true, free: true })) : undefined;
+  const water = landing ? fishingWaterBeside(world, landing.r, landing.c) : null;
+  if (water) for (const m of movers.slice(0, 2)) { m.job = 'fisher'; m.workTile = { r: water.r, c: water.c }; }
   updateTerritory(world);
 
   addEvent(world, {
     category: 'clan',
-    title: `${clan.name} founds ${sName}`,
-    description: `Seeking room to grow, pioneers from ${capital.name} raised the hamlet of ${sName}.`,
+    title: water ? `${clan.name} founds the fishing village of ${sName}` : `${clan.name} founds ${sName}`,
+    description: water
+      ? `Pioneers from ${capital.name} raised ${sName} on the water's edge, with a landing for their boats and nets.`
+      : `Seeking room to grow, pioneers from ${capital.name} raised the hamlet of ${sName}.`,
     clanId: clan.id,
     r: bestTile.r,
     c: bestTile.c,

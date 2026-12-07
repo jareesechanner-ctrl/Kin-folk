@@ -188,6 +188,7 @@ export type PersonJob =
   | 'builder'
   | 'smith'
   | 'trader'
+  | 'fisher'
   | 'warrior'
   | 'healer'
   | 'priest'
@@ -645,6 +646,8 @@ export interface WatchtowerVolley {
 
 export interface ArmyGroup {
   id: string;
+  /** A war band that sailed from its docks by longship (it keeps to the water and lands at the target's docks). */
+  byWater?: boolean;
   clanId: string;
   targetClanId: string;
   targetSettlementId: string;

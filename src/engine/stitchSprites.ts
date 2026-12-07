@@ -1,13 +1,14 @@
 // Stitch "Chronicles of the Clanmaker" sprites, cleaned by tools/stitch/process_stitch.py.
 // Everything here is optional art: if an atlas has not loaded, callers fall back to the drawn art.
 import { forestStageOf, roadFlankTrees } from '../sim/forest';
+import { assetUrl } from './assetUrl';
 import type { ArmyUnitType, BuildingType, ConstructionStage, Person, SettlementStage, TerrainType, TileData } from '../sim/types';
 
 interface Frame { x: number; y: number; w: number; h: number; ax: number; ay: number; links?: string[] }
 interface Sheet { image: string; kind: 'char' | 'mask' | 'iso' | 'prop'; frames: Record<string, Frame> }
 type Manifest = Record<string, Sheet>;
 
-const MANIFEST_URL = '/assets/stitch/manifest.json';
+const MANIFEST_URL = assetUrl('/assets/stitch/manifest.json');
 
 let manifest: Manifest | null = null;
 const images: Record<string, HTMLImageElement> = {};
@@ -24,7 +25,7 @@ export function loadStitchSprites() {
       manifest = m;
       for (const [id, sheet] of Object.entries(m)) {
         const img = new Image();
-        img.src = sheet.image;
+        img.src = assetUrl(sheet.image);
         images[id] = img;
       }
     })

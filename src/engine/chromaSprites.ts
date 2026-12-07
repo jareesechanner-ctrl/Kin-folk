@@ -1,4 +1,5 @@
 import { ArmyUnitType } from '../sim/types';
+import { assetUrl } from './assetUrl';
 
 export interface ChromaSpriteFrame {
   source: HTMLCanvasElement;
@@ -24,8 +25,8 @@ interface LoadedSheet {
   ready: boolean;
 }
 
-const SHEET_MAIN_URL = '/assets/aistudio/chroma_key_sprite_sheet_label_free_4f8ae2cd.jpeg';
-const SHEET_SPEAR_URL = '/assets/aistudio/spear_levy_walk_attack_sprite_strip_c0067eae.jpeg';
+const SHEET_MAIN_URL = assetUrl('/assets/aistudio/chroma_key_sprite_sheet_label_free_4f8ae2cd.jpeg');
+const SHEET_SPEAR_URL = assetUrl('/assets/aistudio/spear_levy_walk_attack_sprite_strip_c0067eae.jpeg');
 
 let mainSheet: LoadedSheet | null = null;
 let spearSheet: LoadedSheet | null = null;

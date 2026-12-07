@@ -233,7 +233,9 @@ export function foundingStreets(
           const z = zoneAt(s, t.r, t.c);
           if ((z !== 'R' && z !== 'K') || t.building || (t.ownerClanId && t.ownerClanId !== s.clanId) ||
             !TERRAIN_INFO[t.terrain].passable || WATER.has(t.terrain)) continue;
-          if (z === 'R') out.push(t);
+          // Only a street joins the network: a keep cell beside the hall is never paved, so it leads nowhere
+          if (z !== 'R') continue;
+          out.push(t);
           next.push(t);
         }
       }

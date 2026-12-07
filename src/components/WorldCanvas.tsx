@@ -1610,16 +1610,25 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           for (const cr of creaturesByTile.get(`${r},${c}`) ?? []) {
             const sx = ORIGIN_X + (cr.c - cr.r) * HALF_W + 64;
             const sy = ORIGIN_Y + (cr.r + cr.c) * QUARTER_W + 96;
-            if (cr.kind === 'dragon') {
-              // Wyrm from the Mythic Beasts sheet, gliding high above its shadow
-              const lift = 46 + Math.sin(elapsed * 1.6) * 5;
+            if (cr.kind === 'dragon' || cr.kind === 'gryphon') {
+              // Wyrm or gryphon from the Mythic Beasts sheet, gliding high above its shadow
+              const lift = (cr.kind === 'dragon' ? 46 : 38) + Math.sin(elapsed * 1.6 + cr.homeR) * 5;
               ctx.save();
               ctx.fillStyle = 'rgba(0,0,0,0.22)';
               ctx.beginPath();
               ctx.ellipse(sx, sy + 14, 22, 7, 0, 0, Math.PI * 2);
               ctx.fill();
               ctx.restore();
-              drawStitchFrame(ctx, 'mythic', 'dragon', sx, sy - lift, 0.55, cr.facing < 0);
+              drawStitchFrame(ctx, 'mythic', cr.kind, sx, sy - lift, cr.kind === 'dragon' ? 0.55 : 0.42, cr.facing < 0);
+            } else if (cr.kind === 'direwolf') {
+              // Direwolf from the Mythic Beasts sheet (a still frame), with a contact shadow
+              ctx.save();
+              ctx.fillStyle = 'rgba(0,0,0,0.28)';
+              ctx.beginPath();
+              ctx.ellipse(sx, sy + 4, 14, 4.5, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+              drawStitchFrame(ctx, 'mythic', 'direwolf', sx, sy + 5, 0.3, cr.facing < 0);
             } else {
               const moving = Math.hypot(cr.targetR - cr.r, cr.targetC - cr.c) > 0.05;
               drawAmbient(ctx, cr.kind, sx, sy + 4, elapsed, moving, cr.facing < 0);

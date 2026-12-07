@@ -558,6 +558,42 @@ export const BUILDINGS: Record<BuildingType, BuildingSpec> = {
     defense: 2,
     description: 'Arcane workshop of the High era: trains the clan\'s wizards, who guard it and fight with spells.',
   },
+  steel_mill: {
+    type: 'steel_mill',
+    label: 'Steel Mill',
+    tileId: 'b17_steel_mill',
+    cost: { wood: 20, stone: 40, iron: 30, gold: 20 },
+    buildWork: 40,
+    unlockStage: 'Town',
+    housing: 0,
+    job: 'smith',
+    defense: 0,
+    description: 'Blast furnaces of the High era: its smiths work iron nearly twice as fast as a village forge.',
+  },
+  research_lab: {
+    type: 'research_lab',
+    label: 'Research Lab',
+    tileId: 'b18_research_lab',
+    cost: { wood: 16, stone: 34, gold: 40, clay: 10 },
+    buildWork: 36,
+    unlockStage: 'Town',
+    housing: 0,
+    job: 'scholar',
+    defense: 0,
+    description: 'An observatory and study hall: its scholars learn and earn nearly twice as fast as a schoolhouse.',
+  },
+  hospital: {
+    type: 'hospital',
+    label: 'Hospital',
+    tileId: 'b19_hospital',
+    cost: { wood: 18, stone: 30, clay: 12, gold: 24 },
+    buildWork: 36,
+    unlockStage: 'Town',
+    housing: 0,
+    job: 'healer',
+    defense: 0,
+    description: 'Wards and physicians of the High era: worth three healer huts against sickness and death.',
+  },
   road: {
     type: 'road',
     label: 'Road',
@@ -583,10 +619,11 @@ export const BUILDINGS: Record<BuildingType, BuildingSpec> = {
 };
 
 /** Homes by tier: what each holds, what raising one to that tier costs on top of the hut, and its era. */
-export const HOUSE_TIERS: Record<1 | 2 | 3, { label: string; beds: number; era: 1 | 2 | 3; upgrade: Partial<ResourceStockpile> }> = {
+export const HOUSE_TIERS: Record<1 | 2 | 3 | 4, { label: string; beds: number; era: 1 | 2 | 3 | 4; upgrade: Partial<ResourceStockpile> }> = {
   1: { label: 'Thatch Hut', beds: 3, era: 1, upgrade: {} },
   2: { label: 'Timber Townhouse', beds: 6, era: 2, upgrade: { wood: 18, stone: 6 } },
   3: { label: 'Stone Manor', beds: 10, era: 3, upgrade: { stone: 26, wood: 8 } },
+  4: { label: 'Brick Apartment', beds: 10, era: 4, upgrade: { stone: 20, clay: 14, iron: 6 } },
 };
 
 /** What a tile of each road tier costs, and the era it needs. */

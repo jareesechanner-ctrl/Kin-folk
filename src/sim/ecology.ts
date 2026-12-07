@@ -66,6 +66,7 @@ export function syncEcologyEntities(world: WorldState, rng: SeededRNG) {
   const existingFarmCounts = new Map<string, number>();
   for (const cr of world.creatures) {
     if (cr.hp <= 0) continue;
+    if (cr.leaveDay !== undefined && world.totalDays >= cr.leaveDay) continue; // a rare visitor moves on
     if (cr.role === 'livestock') {
       const farmTile = findNearestFarmKey(world, cr.homeR, cr.homeC);
       if (!farmTile) continue;
@@ -206,6 +207,43 @@ export function syncEcologyEntities(world: WorldState, rng: SeededRNG) {
     }
   }
 
+  // 6. Rare mythic encounters, in any story: a gryphon roosting on a massif for a couple of years, and a
+  //    direwolf that hunts the woods for one winter
+  const settlementsNow = Object.values(world.settlements);
+  if (world.year >= 4 && !nextCreatures.some((c) => c.kind === 'gryphon') && rng.chance(0.06)) {
+    const peaks = world.grid.flat().filter((t) => t.terrain === 'mountains' && t.massifGroupId);
+    const eyrie = peaks.length ? rng.pick(peaks) : null;
+    if (eyrie) {
+      nextCreatures.push({
+        id: nextId(world, 'crt'), kind: 'gryphon', role: 'apex', r: eyrie.r, c: eyrie.c, homeR: eyrie.r, homeC: eyrie.c,
+        targetR: eyrie.r, targetC: eyrie.c, state: 'circling', hp: 140, maxHp: 140, facing: 1,
+        leaveDay: world.totalDays + 240,
+      });
+      addEvent(world, {
+        category: 'world', title: 'A gryphon roosts on the crags',
+        description: `Herders swear a gryphon has made its eyrie on the massif at (${eyrie.r}, ${eyrie.c}). Pastures nearby keep watch.`,
+        r: eyrie.r, c: eyrie.c,
+      });
+    }
+  }
+  if (world.season === 'Winter' && world.year >= 3 && !nextCreatures.some((c) => c.kind === 'direwolf') && rng.chance(0.3)) {
+    const dens = world.grid.flat().filter((t) => t.terrain === 'forest' && !t.building && !t.clearingTask &&
+      settlementsNow.every((s) => Math.hypot(s.centerR - t.r, s.centerC - t.c) >= 4));
+    const den = dens.length ? rng.pick(dens) : null;
+    if (den) {
+      nextCreatures.push({
+        id: nextId(world, 'crt'), kind: 'direwolf', role: 'predator', r: den.r, c: den.c, homeR: den.r, homeC: den.c,
+        targetR: den.r, targetC: den.c, state: 'patrolling', hp: 90, maxHp: 90, facing: 1,
+        leaveDay: world.totalDays + 30,
+      });
+      addEvent(world, {
+        category: 'world', title: 'A direwolf hunts the winter woods',
+        description: `Woodcutters found tracks the size of a shield near (${den.r}, ${den.c}). A direwolf has come down with the snow.`,
+        r: den.r, c: den.c,
+      });
+    }
+  }
+
   world.creatures = nextCreatures;
 }
 
@@ -309,14 +347,14 @@ export function stepEcologyDaily(world: WorldState, rng: SeededRNG) {
 
         if (distToPrey <= 0.8 && (cr.lastAttackDay ?? -99) < world.totalDays) {
           cr.lastAttackDay = world.totalDays;
-          const beastName = cr.kind === 'bear' ? 'forest bear' : 'timber wolf';
+          const beastName = cr.kind === 'bear' ? 'forest bear' : cr.kind === 'direwolf' ? 'direwolf' : 'timber wolf';
           const isFighter = targetPerson.job === 'warrior' || targetPerson.traits.includes('Brave');
           const defensePower = isFighter ? 18 : 6;
           cr.hp -= defensePower;
 
           if (cr.hp <= 0) {
             const clan = world.clans[targetPerson.clanId];
-            if (clan) clan.stockpile.food += cr.kind === 'bear' ? 14 : 7;
+            if (clan) clan.stockpile.food += cr.kind === 'direwolf' ? 18 : cr.kind === 'bear' ? 14 : 7;
             targetPerson.kills += 1;
             applyMoodlet(targetPerson, world, 'Beast Slayer', 12, 16, `Slew a ${beastName}`);
             addEcologyMemory(targetPerson, world, 8, ['predator', 'combat', cr.kind], `Fought off and slew a ${beastName} in the woods.`);
@@ -333,7 +371,7 @@ export function stepEcologyDaily(world: WorldState, rng: SeededRNG) {
             continue;
           }
 
-          const dmg = cr.kind === 'bear' ? 20 : 12;
+          const dmg = cr.kind === 'direwolf' ? 26 : cr.kind === 'bear' ? 20 : 12;
           targetPerson.health = Math.max(0, targetPerson.health - dmg);
           targetPerson.currentAction = `Fleeing ${beastName}`;
           applyMoodlet(targetPerson, world, 'Predator Wound', -15, 14, `Mauled by a ${beastName}`);
@@ -416,6 +454,27 @@ export function stepEcologyDaily(world: WorldState, rng: SeededRNG) {
       cr.r += (cr.targetR - cr.r) * 0.35;
       cr.c += (cr.targetC - cr.c) * 0.35;
       cr.facing = Math.cos(orbitAngle) >= 0 ? 1 : -1;
+      if (cr.kind === 'gryphon') {
+        // The gryphon swoops on the nearest pasture now and then and carries off a sheep or a cow
+        if (world.totalDays % 30 === 0 && rng.chance(0.5)) {
+          const prey = creatures.filter((x) => x.role === 'livestock' && x.hp > 0 &&
+            Math.hypot(x.r - cr.homeR, x.c - cr.homeC) <= 9)
+            .sort((a, b) => Math.hypot(a.r - cr.homeR, a.c - cr.homeC) - Math.hypot(b.r - cr.homeR, b.c - cr.homeC))[0];
+          if (prey) {
+            prey.hp = 0;
+            const farm = world.grid[Math.round(prey.homeR)]?.[Math.round(prey.homeC)]?.building;
+            const owner = farm?.clanId ? world.clans[farm.clanId] : null;
+            if (owner) owner.stockpile.food = Math.max(0, owner.stockpile.food - 6);
+            addEvent(world, {
+              category: 'world',
+              title: `Gryphon takes a ${prey.kind}`,
+              description: `The gryphon of the crags stooped on ${owner ? `${owner.name}'s` : 'a'} pasture and carried off a ${prey.kind}.`,
+              clanId: owner?.id, r: Math.round(prey.r), c: Math.round(prey.c),
+            });
+          }
+        }
+        continue;
+      }
       if (world.totalDays % 28 === 0 && rng.chance(0.55)) {
         const farms = world.grid.flat().filter((t) => t.building?.type === 'farm' && t.building.stage === 'complete');
         if (farms.length > 0) {

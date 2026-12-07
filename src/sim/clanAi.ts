@@ -467,8 +467,9 @@ export function executeSelfBuild(
   const desiredQueue: BuildingType[] = [];
   // A clan with no rock of its own buys cut stone through its market, carted in from distant quarries
   if (/stone walls|schoolhouse|scriptorium/.test(milestone) && clan.stockpile.stone < 24 && counts.market &&
-      clan.stockpile.gold >= 40) {
-    const load = Math.min(24, Math.floor((clan.stockpile.gold - 20) / 2));
+      clan.stockpile.gold >= 40 && (clan.lastStoneBuyYear ?? -1) < world.year) {
+    clan.lastStoneBuyYear = world.year;
+    const load = Math.min(30, Math.floor((clan.stockpile.gold - 20) / 2));
     clan.stockpile.gold -= load * 2;
     clan.stockpile.stone += load;
     const seat = capital;
@@ -499,7 +500,12 @@ export function executeSelfBuild(
 
   if (!counts.longhouse) desiredQueue.push('longhouse');
   if (pop >= Math.min(housing - 2, housing * 0.85)) desiredQueue.push('house');
-  if (eraOf(clan) >= 4 && !counts.alchemist) desiredQueue.push('alchemist');
+  if (eraOf(clan) >= 4) {
+    if (!counts.alchemist) desiredQueue.push('alchemist');
+    if (!counts.hospital) desiredQueue.push('hospital');
+    if (!counts.steel_mill && (counts.mine || clan.stockpile.iron >= 40)) desiredQueue.push('steel_mill');
+    if (!counts.research_lab && (clan.culture.values === 'Knowledge' || counts.scriptorium)) desiredQueue.push('research_lab');
+  }
   if ((counts.farm || 0) < Math.ceil(pop / 5) + 1) desiredQueue.push('farm');
   if (!counts.docks && clan.culture.wayOfLife === 'Seafarers') desiredQueue.push('docks');
   if ((counts.lumber_camp || 0) < (pop >= 14 && clan.stockpile.wood < pop * 6 ? 2 : 1)) {

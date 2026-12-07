@@ -240,12 +240,15 @@ const COMPLETE_ART: Partial<Record<BuildingType, [string, string]>> = {
   schoolhouse: ['castles', 'schoolhouse'],
   scriptorium: ['castles', 'scriptorium'],
   alchemist: ['castles', 'alchemist'],
+  steel_mill: ['modernb', 'steel_mill'],
+  research_lab: ['modernb', 'observatory'],
+  hospital: ['modernb', 'hospital'],
   monument: ['civic', 'obelisk_a'],
 };
 
 /** Building art for a tile. Walls, gatehouses, roads and bridges keep the game's own drawing. */
 export function stitchBuildingArt(
-  type: BuildingType, stage: ConstructionStage, townStage?: SettlementStage, houseTier?: 1 | 2 | 3,
+  type: BuildingType, stage: ConstructionStage, townStage?: SettlementStage, houseTier?: 1 | 2 | 3 | 4,
 ): [string, string] | null {
   if (type === 'wall' || type === 'gatehouse' || type === 'bridge') return null;
   // Roads have no finished art of their own, but are staked out like any other build while under way
@@ -255,9 +258,11 @@ export function stitchBuildingArt(
   if (stage === 'framing') return ['construction', 'framing'];
   if (stage === 'finishing') return ['construction', 'finishing'];
   if (townStage && ready('castles')) {
-    // Homes by tier: thatch hut (Settlement), timber townhouse (Town & Craft), stone manor (Kingdom & Siege)
+    // Homes by tier: thatch hut (Settlement), timber townhouse (Town & Craft), stone manor (Kingdom & Siege),
+    // brick apartment block (High era)
     if (type === 'house') {
       const tier = houseTier ?? 2;
+      if (tier === 4 && ready('dwelling')) return ['dwelling', 'apartment'];
       return tier === 1 ? ['castles', 'thatch_hut'] : tier === 2 ? ['castles', 'townhouse'] : ['castles', 'stone_manor'];
     }
     // The clan seat: longhouse, then a great hall, then a stone castle

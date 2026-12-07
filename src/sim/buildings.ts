@@ -150,11 +150,11 @@ export function placeBuilding(
     roadTier = 'dirt';
   }
   // A new home goes up at the best tier the clan's era and stores allow
-  let houseTier: 1 | 2 | 3 | undefined;
+  let houseTier: 1 | 2 | 3 | 4 | undefined;
   if (type === 'house') {
     houseTier = 1;
     if (!opts?.free) {
-      for (const tier of [3, 2] as const) {
+      for (const tier of [4, 3, 2] as const) {
         if (canRaiseHouseTier(clan, tier)) { spendStock(clan, HOUSE_TIERS[tier].upgrade); houseTier = tier; break; }
       }
     }
@@ -218,7 +218,7 @@ function spendStock(clan: Clan, cost: Partial<Record<keyof Clan['stockpile'], nu
 }
 
 /** Whether the clan's era and stores allow a home of this tier. */
-export function canRaiseHouseTier(clan: Clan, tier: 2 | 3): boolean {
+export function canRaiseHouseTier(clan: Clan, tier: 2 | 3 | 4): boolean {
   if (eraOf(clan) < HOUSE_TIERS[tier].era) return false;
   return Object.entries(HOUSE_TIERS[tier].upgrade).every(([res, amt]) =>
     (clan.stockpile[res as keyof Clan['stockpile']] || 0) >= (amt || 0) + 4);
@@ -239,15 +239,17 @@ export function upgradeCrowdedHomes(world: WorldState, clan: Clan, max = 1): num
     if (done >= max) return done;
     const b = t.building;
     if (!b || b.clanId !== clan.id || b.type !== 'house' || b.stage !== 'complete' || b.breached) continue;
-    const next = ((b.houseTier ?? 2) + 1) as 2 | 3 | 4;
-    if (next > 3 || !canRaiseHouseTier(clan, next as 2 | 3)) continue;
-    spendStock(clan, HOUSE_TIERS[next as 2 | 3].upgrade);
-    b.houseTier = next as 2 | 3;
+    // Huts and townhouses go straight to brick apartments in the High era; manors stay manors (same beds)
+    const cur = b.houseTier ?? 2;
+    const next = (cur < 3 && canRaiseHouseTier(clan, 4) ? 4 : cur + 1) as 2 | 3 | 4;
+    if (cur >= 3 || !canRaiseHouseTier(clan, next)) continue;
+    spendStock(clan, HOUSE_TIERS[next].upgrade);
+    b.houseTier = next;
     done++;
     addEvent(world, {
       category: 'clan',
-      title: `${clan.name} raises a ${HOUSE_TIERS[next as 2 | 3].label.toLowerCase()}`,
-      description: `Crowded homes in ${world.settlements[b.settlementId]?.name ?? 'the town'} were rebuilt as a ${HOUSE_TIERS[next as 2 | 3].label.toLowerCase()} (${HOUSE_TIERS[next as 2 | 3].beds} beds).`,
+      title: `${clan.name} raises a ${HOUSE_TIERS[next].label.toLowerCase()}`,
+      description: `Crowded homes in ${world.settlements[b.settlementId]?.name ?? 'the town'} were rebuilt as a ${HOUSE_TIERS[next].label.toLowerCase()} (${HOUSE_TIERS[next].beds} beds).`,
       clanId: clan.id,
       r: b.r,
       c: b.c,

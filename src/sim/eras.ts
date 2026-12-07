@@ -4,7 +4,8 @@
 //   2 Town & Craft     timber townhouses, schoolhouse, market, tavern, smithy, healer, chapel and obelisk, deep
 //                      mines, watermill, cobble roads, stone walls and gatehouses
 //   3 Kingdom & Siege  stone manors, scriptorium, the great walls, cavalry and siege engines
-//   4 High & Arcane    alchemist workshop and wizards
+//   4 High & Arcane    alchemist workshop and wizards, steel mill, research lab, hospital, brick apartments,
+//                      concrete roads
 // A clan's era only ever rises, one step at a time. Milestones (clan-wide population):
 //   Era 2: 15+ people, food to spare, and a finished lumber camp or quarry
 //   Era 3: 30+ people, a schoolhouse, stone walls and iron in store (or a working mine)
@@ -27,7 +28,7 @@ const BUILDING_ERA: Partial<Record<BuildingType, Era>> = {
   mine: 2, smithy: 2, market: 2, workshop: 2, tavern: 2, temple: 2, monument: 2, healer_hut: 2, gatehouse: 2,
   schoolhouse: 2,
   scriptorium: 3,
-  alchemist: 4,
+  alchemist: 4, steel_mill: 4, research_lab: 4, hospital: 4,
 };
 
 /** The Kingdom & Siege era lasts at least this many years before the High & Arcane era can begin. */

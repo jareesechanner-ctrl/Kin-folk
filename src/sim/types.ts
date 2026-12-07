@@ -100,6 +100,9 @@ export type BuildingType =
   | 'schoolhouse'
   | 'scriptorium'
   | 'alchemist'
+  | 'steel_mill'
+  | 'research_lab'
+  | 'hospital'
   | 'monument';
 
 export type SettlementStage = 'Hamlet' | 'Village' | 'Town' | 'City';
@@ -123,7 +126,7 @@ export interface BuildingInstance {
   wallTier?: 1 | 2 | 3; // 1 = Timber Palisade, 2 = Stone Wall, 3 = Gatehouse Keep
   roadTier?: RoadTier;
   /** Homes: 1 thatch hut, 2 timber townhouse, 3 stone manor. */
-  houseTier?: 1 | 2 | 3;
+  houseTier?: 1 | 2 | 3 | 4;
   breached?: boolean;
   builtYear: number;
   builtSeason: Season;
@@ -382,6 +385,8 @@ export interface Clan {
   era?: 1 | 2 | 3 | 4;
   /** Year the clan entered its current era. */
   eraSinceYear?: number;
+  /** Year the clan last bought stone at market (once a year at most). */
+  lastStoneBuyYear?: number;
   yearlyStats: YearlyClanStat[];
   weaponTier: number; // 0..3
   weaponProgress: number; // 0..100
@@ -617,7 +622,7 @@ export interface StorySeedSpec {
   dragonLair?: boolean;
 }
 
-export type CreatureKind = 'sheep' | 'cow' | 'wolf' | 'bear' | 'stag' | 'boar' | 'dragon';
+export type CreatureKind = 'sheep' | 'cow' | 'wolf' | 'bear' | 'stag' | 'boar' | 'dragon' | 'gryphon' | 'direwolf';
 
 export interface CreatureEntity {
   id: string;
@@ -636,6 +641,8 @@ export interface CreatureEntity {
   facing: number;
   lastAttackDay?: number;
   farmTileKey?: string;
+  /** Rare visitors (gryphon, direwolf) move on after this day. */
+  leaveDay?: number;
 }
 
 export interface CaravanEntity {

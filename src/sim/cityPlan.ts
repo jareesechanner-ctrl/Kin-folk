@@ -40,11 +40,11 @@ export function onAvenue(s: Pick<Settlement, 'centerR' | 'centerC'>, r: number, 
 const CORE_TYPES: BuildingType[] = ['longhouse', 'road', 'temple', 'monument'];
 const INNER_TYPES: BuildingType[] = [
   'house', 'workshop', 'market', 'smithy', 'tavern', 'healer_hut', 'granary', 'barracks',
-  'schoolhouse', 'scriptorium', 'alchemist', 'road', 'temple',
+  'schoolhouse', 'scriptorium', 'alchemist', 'road', 'temple', 'hospital', 'research_lab',
 ];
 const WALL_TYPES: BuildingType[] = ['wall', 'gatehouse', 'watchtower', 'road', 'bridge'];
 const OUTER_TYPES: BuildingType[] = [
-  'farm', 'lumber_camp', 'quarry', 'mine', 'docks', 'road', 'bridge', 'watchtower', 'monument',
+  'farm', 'lumber_camp', 'quarry', 'mine', 'docks', 'road', 'bridge', 'watchtower', 'monument', 'steel_mill',
 ];
 
 const N4 = [[-1, 0], [1, 0], [0, -1], [0, 1]] as const;

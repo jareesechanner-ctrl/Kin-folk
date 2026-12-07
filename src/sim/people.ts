@@ -217,13 +217,13 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
   const farms = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'farm' || b.type === 'granary'));
   const lumber = clanBuildings.filter((b) => b.stage === 'complete' && b.type === 'lumber_camp');
   const mines = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'mine' || b.type === 'quarry'));
-  const smithies = clanBuildings.filter((b) => b.stage === 'complete' && b.type === 'smithy');
+  const smithies = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'smithy' || b.type === 'steel_mill'));
   const markets = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'market' || b.type === 'docks'));
-  const healers = clanBuildings.filter((b) => b.stage === 'complete' && b.type === 'healer_hut');
+  const healers = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'healer_hut' || b.type === 'hospital'));
   const temples = clanBuildings.filter((b) => b.stage === 'complete' && b.type === 'temple');
   const barracks = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'barracks' || b.type === 'watchtower'));
   const workshops = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'workshop' || b.type === 'tavern'));
-  const schools = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'schoolhouse' || b.type === 'scriptorium'));
+  const schools = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'schoolhouse' || b.type === 'scriptorium' || b.type === 'research_lab'));
   // Wizards only exist in the High & Arcane era, two to each alchemist workshop, and never take other work
   const arcane = (clan.era ?? 1) >= 4 ? clanBuildings.filter((b) => b.stage === 'complete' && b.type === 'alchemist') : [];
   const wizardCap = arcane.length * 2;
@@ -405,7 +405,9 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
     for (let c = 0; c < world.gridSize; c++) {
       const b = world.grid[r][c].building;
       if (!b || b.stage !== 'complete') continue;
-      if (b.type === 'healer_hut') healerCountByClan[b.clanId] = (healerCountByClan[b.clanId] || 0) + 1;
+      if (b.type === 'healer_hut' || b.type === 'hospital') {
+        healerCountByClan[b.clanId] = (healerCountByClan[b.clanId] || 0) + (b.type === 'hospital' ? 3 : 1);
+      }
       if (b.type === 'granary') granaryCountByClan[b.clanId] = (granaryCountByClan[b.clanId] || 0) + 1;
       if (b.type === 'tavern') tavernByClan[b.clanId] = true;
       if (b.type === 'temple') templeByClan[b.clanId] = true;
@@ -449,7 +451,10 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
       const granaryBonus = 1 + Math.min(0.45, (granaryCountByClan[p.clanId] || 0) * 0.18);
       const wt = p.workTile ? world.grid[p.workTile.r]?.[p.workTile.c] : null;
       const tileRich = wt?.resourceAmount ? 0.85 + wt.resourceAmount / 180 : 1.0;
-      const eff = industryMult * traitMult * happyMult * tileRich;
+      // High-era works (steel mill, research lab, hospital) nearly double the output of the people inside
+      const modernWork = wt?.building?.stage === 'complete' &&
+        ['steel_mill', 'research_lab', 'hospital'].includes(wt.building.type) ? 1.8 : 1;
+      const eff = industryMult * traitMult * happyMult * tileRich * modernWork;
 
       let foodProducedToday = 0;
 

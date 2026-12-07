@@ -292,6 +292,8 @@ export interface Person {
   notableTitle?: string;
   heroOrVillain?: 'hero' | 'villain' | null;
   kills: number;
+  /** Victories won leading an army. */
+  commandWins?: number;
   buildingsBuilt: number;
   illnessDays: number;
   /** Visual walking position in grid coordinates */
@@ -625,6 +627,13 @@ export interface WarGoal {
   /** Battles the target won against the claimant; two and the claimant gives up. */
   repelled: number;
   sinceDay: number;
+  /** What the chronicle calls the war ("the Ore War", "the Ironpeak–Saltwind War"). */
+  name?: string;
+  /** Battles fought and dead on each side (by clan id). */
+  tally?: { battles: number; dead: Record<string, number> };
+  lastBattleDay?: number;
+  /** An ally's war: the claimant took up arms for this clan, and lays them down when that clan's war ends. */
+  inSupportOf?: string;
 }
 
 export interface WatchtowerVolley {
@@ -643,6 +652,8 @@ export interface ArmyGroup {
   mission: 'raid' | 'battle' | 'siege';
   unitType: ArmyUnitType;
   warriorIds: string[];
+  /** The fighter leading the army. */
+  commanderId?: string;
   r: number;
   c: number;
   targetR: number;

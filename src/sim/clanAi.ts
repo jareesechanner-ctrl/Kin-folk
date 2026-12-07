@@ -195,6 +195,9 @@ export function evaluateClanAi(world: WorldState, clan: Clan, rng: SeededRNG) {
 
   // Clans do not march out once war has thinned their fighting-age adults below ten; they hold the walls instead
   const fighters = getClanPeople(world, clan.id).filter((p) => p.age >= 16 && p.age <= 55).length;
+  // Few clans march in winter: only the fiercest take the field in the snow
+  const campaignSeason = world.season !== 'Winter' || t.aggression >= 75;
+  if (!campaignSeason) return;
   if (atWarWith.length > 0 && goal('war')?.method === 'press' && fighters >= 10 && rng.chance(0.55)) {
     const target = rng.pick(atWarWith);
     launchArmy(world, clan, target, 'battle', rng);

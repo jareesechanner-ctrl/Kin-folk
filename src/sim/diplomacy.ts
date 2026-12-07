@@ -1,4 +1,5 @@
 import { DAYS_PER_YEAR } from './constants';
+import { burntOut, tallyLine } from './warCampaign';
 import { findGridPath } from './pathfinding';
 import { chooseWarGoal, SPENT_FIGHTERS } from './warGoals';
 import { checkBreakaways } from './realm';
@@ -372,8 +373,10 @@ export function declareWar(
     rel.warSince = world.year;
     rel.warGoal = chooseWarGoal(world, attackerId, defenderId, reasonLabel, rel.opinion - 25);
   }
+  const newWar = rel.state !== 'war' && rel.state !== 'blood_feud';
   rel.state = rel.opinion <= -70 ? 'blood_feud' : 'war';
   adjustRelationReason(rel, reasonLabel, -25);
+  if (newWar) callAllies(world, attacker, defender, rel.warGoal?.name);
   rel.lastActionYear = world.year;
   attacker.warsFought += 1;
   defender.warsFought += 1;
@@ -387,6 +390,51 @@ export function declareWar(
     r: s?.centerR,
     c: s?.centerC,
   });
+}
+
+/**
+ * The defender's allies answer the call: each declares on the attacker in its ally's support, unless it is
+ * bled too thin to fight or is the attacker's ally too, in which case it stands aside and the pact is broken.
+ */
+function callAllies(world: WorldState, attacker: Clan, defender: Clan, warName?: string) {
+  for (const ally of Object.values(world.clans)) {
+    if (!ally.alive || ally.id === attacker.id || ally.id === defender.id) continue;
+    const pact = getRelation(world, ally.id, defender.id);
+    if (!pact.treaties.some((t) => t.type === 'alliance')) continue;
+    const toAttacker = getRelation(world, ally.id, attacker.id);
+    if (toAttacker.state === 'war' || toAttacker.state === 'blood_feud') continue;
+    const fit = getClanPeople(world, ally.id).filter((p) => p.age >= 16 && p.age <= 55).length;
+    const torn = toAttacker.treaties.some((t) => t.type === 'alliance');
+    if (fit < SPENT_FIGHTERS || torn) {
+      pact.treaties = pact.treaties.filter((t) => t.type !== 'alliance');
+      adjustRelationReason(pact, 'Abandoned us in war', -30);
+      ally.reputation = Math.max(-100, ally.reputation - 15);
+      if (pact.state === 'allied') pact.state = 'neutral';
+      addEvent(world, { category: 'diplomacy', title: `${ally.name} breaks faith with ${defender.name}`,
+        description: `${ally.name} would not march against ${attacker.name}${torn ? ', its ally too' : ''}. The alliance with ${defender.name} is broken.`, clanId: ally.id });
+      continue;
+    }
+    toAttacker.state = toAttacker.opinion <= -70 ? 'blood_feud' : 'war';
+    toAttacker.warSince = world.year;
+    toAttacker.warGoal = { ...chooseWarGoal(world, ally.id, attacker.id, '', toAttacker.opinion), kind: 'humble', needed: 2,
+      label: `Defend ${defender.name}`, inSupportOf: defender.id, name: warName };
+    adjustRelationReason(toAttacker, `Attacked our ally ${defender.name}`, -20);
+    adjustRelationReason(pact, 'Stood by us in war', 15);
+    ally.warsFought += 1;
+    addEvent(world, { category: 'war', title: `${ally.name} honours its alliance`,
+      description: `${ally.name} takes up arms beside ${defender.name} against ${attacker.name}.`, clanId: ally.id });
+  }
+}
+
+/** A war has ended: every clan that took up arms in support of either side lays them down. */
+export function endSupportingWars(world: WorldState, aId: string, bId: string) {
+  for (const rel of Object.values(world.relations)) {
+    const goal = rel.warGoal;
+    if (!goal?.inSupportOf || (rel.state !== 'war' && rel.state !== 'blood_feud')) continue;
+    const other = goal.inSupportOf === aId ? bId : goal.inSupportOf === bId ? aId : null;
+    if (!other || ![rel.clanA, rel.clanB].includes(other)) continue;
+    makePeace(world, rel.clanA, rel.clanB);
+  }
 }
 
 export function makePeace(
@@ -509,6 +557,15 @@ export function stepDiplomacySeasonal(world: WorldState, rng: SeededRNG) {
         adjustRelationReason(rel, 'Shared border friction', -10, true);
       } else {
         removeReason(rel, 'Shared border friction');
+      }
+
+      // 2a. A war with no battle for two years burns out in a white peace
+      if ((rel.state === 'war' || rel.state === 'blood_feud') && rel.warGoal && burntOut(world, rel.warGoal)) {
+        const told = tallyLine(world, rel.warGoal);
+        makePeace(world, a.id, b.id);
+        addEvent(world, { category: 'diplomacy', title: `${a.name} and ${b.name}'s war burns out`,
+          description: `Neither side has marched in two years; envoys agree to let it end. ${told}`, clanId: a.id });
+        endSupportingWars(world, a.id, b.id);
       }
 
       // 2b. Priests on both sides preach peace: grudges cool while the two are not at war

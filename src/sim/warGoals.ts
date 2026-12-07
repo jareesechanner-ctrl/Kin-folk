@@ -6,6 +6,7 @@
 //   conquest   a blood feud in an established realm: only this goal lets a clan's last town be annexed
 // The defender ends the war by beating the claimant off twice.
 import type { BattleReport, DiplomaticRelation, WarGoal, WarGoalKind, WorldState } from './types';
+import { warName } from './warCampaign';
 
 /** Conquest of a clan's last settlement waits until the realm is established. */
 export const CONQUEST_FROM_YEAR = 5;
@@ -40,6 +41,7 @@ export function chooseWarGoal(world: WorldState, claimantId: string, targetId: s
     kind, claimantId, targetId, label: GOAL_LABEL[kind],
     needed: kind === 'humble' || kind === 'subjugate' ? 2 : kind === 'conquest' ? 99 : 1,
     wins: 0, siegeWins: 0, repelled: 0, sinceDay: world.totalDays,
+    name: warName(claimant, world.clans[targetId], reason),
   };
 }
 

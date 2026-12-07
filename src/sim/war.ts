@@ -2,7 +2,7 @@ import { abandonClanLand, refugeHaven } from './lifecycle';
 import { canFieldCavalry } from './eras';
 import { BUILDINGS, SEASON_EFFECTS, TERRAIN_INFO, WALL_TIERS, WEAPON_TIERS } from './constants';
 import { updateSettlementStages, updateTerritory } from './buildings';
-import { adjustRelationReason, getDiplomaticLabel, getRelation, makePeace } from './diplomacy';
+import { adjustRelationReason, endSupportingWars, getDiplomaticLabel, getRelation, makePeace } from './diplomacy';
 import { findGridPath, isEnemyIntactWall, stepAlongGridPath } from './pathfinding';
 import { addEvent, getClanPeople, killPerson, nextId } from './people';
 import { FOOD_PER_PERSON_PER_DAY } from './growth';
@@ -25,6 +25,7 @@ import {
   WatchtowerVolley,
   WorldState,
 } from './types';
+import { chooseCommander, commanderStyle, COMMANDER_FALL_SHOCK, creditCommander, tallyBattle, tallyLine, WINTER_MORALE_LOSS } from './warCampaign';
 
 export function getClanUnitType(world: WorldState, clan: Clan): ArmyUnitType {
   const way = clan.culture.wayOfLife;
@@ -85,6 +86,7 @@ export function launchArmy(
   });
   const chosen = sorted.slice(0, maxLevy);
   const unitType = getClanUnitType(world, attacker);
+  const commander = chooseCommander(chosen);
 
   const finalMission = mission;
 
@@ -97,6 +99,7 @@ export function launchArmy(
     mission: finalMission,
     unitType,
     warriorIds: chosen.map((p) => p.id),
+    commanderId: commander?.id,
     r: origin.centerR,
     c: origin.centerC,
     targetR: target.centerR,
@@ -118,7 +121,7 @@ export function launchArmy(
   addEvent(world, {
     category: 'war',
     title: `${attacker.name} marches on ${target.name}`,
-    description: `${chosen.length} ${unitType} of ${attacker.name} departed ${origin.name} on a ${finalMission} against ${target.name}.`,
+    description: `${chosen.length} ${unitType} of ${attacker.name} departed ${origin.name} on a ${finalMission} against ${target.name}${commander ? `, led by ${commander.name}` : ''}.`,
     clanId: attacker.id,
     r: origin.centerR,
     c: origin.centerC,
@@ -244,6 +247,12 @@ function engagementDay(world: WorldState, army: ArmyGroup, rng: SeededRNG, storm
     if (k.side === 'defender' && p.id === defender.leaderId) {
       adjustRelationReason(getRelation(world, attacker.id, defender.id), `Killed chief ${p.name}`, -60);
     }
+    if (k.side === 'attacker' && p.id === army.commanderId) {
+      // The commander falls: the line wavers
+      army.morale = Math.max(0, army.morale - COMMANDER_FALL_SHOCK);
+      for (const sq of eng.squads) if (sq.side === 'attacker') sq.morale = Math.max(0, sq.morale - COMMANDER_FALL_SHOCK);
+      battleLog(world, army, `${p.name}, who led ${attacker.name}'s army, has fallen. The line wavers.`);
+    }
     killPerson(world, p, k.side === 'attacker' ? `slain at the ${battleName}` : `defending ${target.name} in the ${battleName}`);
   }
   army.warriorIds = army.warriorIds.filter((id) => world.people[id]?.alive);
@@ -359,6 +368,10 @@ export function stepArmiesDaily(world: WorldState, rng: SeededRNG) {
     const opts = { moverClanId: army.clanId, mounted, wade: true };
     const here = world.grid[Math.round(army.r)]?.[Math.round(army.c)];
     if (here?.terrain === 'marsh') army.morale = Math.max(0, army.morale - 2);
+    // Winter in the field, away from their own hearths, wears an army down
+    if (world.season === 'Winter' && army.state !== 'returning' && here?.ownerClanId !== army.clanId) {
+      army.morale = Math.max(0, army.morale - WINTER_MORALE_LOSS);
+    }
     army.watchtowerHits = collectWatchtowerVolleys(world, army);
     const storm = (army.battleStormDays ?? 0) > 0;
     if (storm) {
@@ -497,8 +510,10 @@ export function getBattleForces(world: WorldState, army: ArmyGroup) {
   const defLeader = defender.leaderId ? world.people[defender.leaderId] : null;
   const defUnit = getClanUnitType(world, defender);
 
+  // The army's own commander leads it in the field; the chief stays home and leads the defence
+  const command = commanderStyle(world, army);
   const attPerMan = 12 * getUnitStrengthMult(army.unitType, attSmithy, attacker.weaponTier || 0) *
-    (attLeader?.traits.includes('Brave') ? 1.15 : 1.0) *
+    (command?.mult ?? 1) *
     ((army.riverCrossingDays ?? 0) > 0 ? 0.7 : 1);
   const defPerMan = 11 * getUnitStrengthMult(defUnit, defSmithy, defender.weaponTier || 0) *
     (1 + terrainDef / 100) *
@@ -547,8 +562,9 @@ function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: Seeded
     }
   }
 
+  if (attackerWon) creditCommander(world, army, target.name);
   if (attackerWon && army.warriorIds.length > 0) {
-    const champ = world.people[army.warriorIds[0]];
+    const champ = world.people[army.commanderId ?? ''] ?? world.people[army.warriorIds[0]];
     if (champ && champ.alive) {
       champ.kills += Math.max(1, defCasualties.length);
       if (champ.kills >= 3 && !champ.isNotable) {
@@ -569,6 +585,13 @@ function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: Seeded
 
   const modifiers: BattleModifier[] = [];
   if ((army.riverCrossingDays ?? 0) > 0) modifiers.push({ label: 'River crossing (−30%)', effect: attacker.name, tone: 'negative' });
+  const command = commanderStyle(world, army);
+  if (command) {
+    const pct = Math.round((command.mult - 1) * 100);
+    modifiers.push({ label: `Led by ${command.person.name}, who ${command.label}${pct ? ` (+${pct}%)` : ''}`, effect: attacker.name, tone: 'positive' });
+  } else if (army.commanderId) {
+    modifiers.push({ label: `Commander ${world.people[army.commanderId]?.name ?? ''} fell`, effect: attacker.name, tone: 'negative' });
+  }
   if (terrainDef > 0 && targetTile) {
     modifiers.push({
       label: `${TERRAIN_INFO[targetTile.terrain].label} Defense (+${terrainDef}%)`,
@@ -791,14 +814,17 @@ function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: Seeded
   };
 
   // The war ends once its goal is met, or once the claimant has been beaten off
+  if (goal) tallyBattle(world, goal, report);
   if (goal && defender.alive && attacker.alive && (rel.state === 'war' || rel.state === 'blood_feud')) {
     const outcome = advanceWarGoal(world, goal, report);
     if (outcome.ended) {
       const winner = world.clans[outcome.winnerId], loser = world.clans[outcome.loserId];
       if (outcome.vassal) loser.vassalOfClanId = winner.id;
+      const told = `${outcome.text} ${tallyLine(world, goal)}`;
       makePeace(world, winner.id, loser.id, loser.id, Math.min(15, Math.floor(loser.stockpile.gold * 0.3)), 8);
       report.diplomacyConsequence = outcome.text;
-      addEvent(world, { category: 'diplomacy', title: `War's end: ${winner.name} and ${loser.name}`, description: outcome.text, clanId: winner.id });
+      addEvent(world, { category: 'diplomacy', title: `War's end: ${winner.name} and ${loser.name}`, description: told, clanId: winner.id });
+      endSupportingWars(world, winner.id, loser.id);
     }
   }
 

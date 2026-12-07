@@ -12,7 +12,10 @@ import {
   upgradeDirtRoadsToCobble,
   upgradeWall,
 } from './buildings';
-import { nextEraProblem, eraOf } from './eras';
+import { nextEraProblem, eraOf, maxWallTier } from './eras';
+import { chooseBlueprint, homeZone, zoneAt } from './townBlueprints';
+import { raiseLandDispute } from './landDisputes';
+import { landClaimableBy, vacantTownSites } from './lifecycle';
 import { BUILDINGS, SETTLEMENT_NAMES, STAGE_ORDER, TERRAIN_INFO } from './constants';
 import { declareWar, distanceBetweenClans, getRelation } from './diplomacy';
 import { dispatchTradeCaravan } from './ecology';
@@ -461,12 +464,51 @@ export function executeSelfBuild(
   // Overcrowding (85% of beds taken) rebuilds huts as townhouses and townhouses as manors, which is what
   // drives the clan's demand for timber and stone
   if (pop >= housing * 0.85) upgradeCrowdedHomes(world, clan, 1);
+  // Era upgrade backlog: once a clan is in a new era its old huts and palisades are rebuilt to the era's tier, a
+  // piece or two a season, homes first (beds only ever go up), defences after, so a town does not stay a jumble
+  // of periods. Spare timber keeps a reserve so the backlog never starves new building.
+  else if (eraOf(clan) >= 2 && clan.stockpile.wood >= 60) upgradeCrowdedHomes(world, clan, 1);
+  if (eraOf(clan) >= 2 && clan.stockpile.stone >= 40) {
+    const old = world.grid.flat().find((tl) => tl.building?.clanId === clan.id && tl.building.stage === 'complete' &&
+      ['wall', 'gatehouse', 'watchtower'].includes(tl.building.type) && (tl.building.wallTier ?? 1) < maxWallTier(clan) &&
+      canUpgradeWall(world, tl.r, tl.c, false).ok);
+    if (old) upgradeWall(world, old.r, old.c, false);
+  }
 
   // Work toward the next era: whatever milestone is missing goes to the front of the build queue
   const milestone = nextEraProblem(world, clan) ?? '';
   const desiredQueue: BuildingType[] = [];
+  // Demand layer: housing pressure. Beds for the people the clan has, room to grow, and the head-count the next
+  // era asks for, so a clan short of beds builds homes before anything else
+  const eraPopNeed = ({ 1: 15, 2: 30, 3: 50, 4: 0 } as const)[eraOf(clan)];
+  const bedsShort = Math.max(0, pop + 3 + Math.ceil(pop * 0.1) - housing, Math.min(eraPopNeed, pop + 8) - housing);
+  if (bedsShort > 0) desiredQueue.push('house');
+  // Idle surplus: timber and grain piled far past what the clan needs are sold at its market for gold (which
+  // buys stone), or the clan raises a market to sell them
+  const woodTarget = 40 + pop * 3;
+  if (clan.stockpile.wood > woodTarget * 3 || clan.stockpile.food > pop * 40) {
+    if (counts.market && (clan.lastSurplusSaleSeason ?? -1) !== world.totalDays) {
+      clan.lastSurplusSaleSeason = world.totalDays;
+      const wood = Math.max(0, Math.floor(Math.min(120, clan.stockpile.wood - woodTarget * 2)));
+      const food = Math.max(0, Math.floor(Math.min(200, clan.stockpile.food - pop * 25)));
+      const gold = Math.floor(wood / 4 + food / 8);
+      if (gold >= 5) {
+        clan.stockpile.wood -= wood;
+        clan.stockpile.food -= food;
+        clan.stockpile.gold += gold;
+        addEvent(world, {
+          category: 'clan',
+          title: `${clan.name} sells its surplus`,
+          description: `Merchants carry ${wood ? `${wood} timber` : ''}${wood && food ? ' and ' : ''}${food ? `${food} grain` : ''} out of ${capital.name}'s market for ${gold} gold.`,
+          clanId: clan.id, r: capital.centerR, c: capital.centerC,
+        });
+      }
+    } else if (!counts.market) {
+      desiredQueue.push('market');
+    }
+  }
   // A clan with no rock of its own buys cut stone through its market, carted in from distant quarries
-  if (/stone walls|schoolhouse|scriptorium/.test(milestone) && clan.stockpile.stone < 24 && counts.market &&
+  if ((/stone walls|schoolhouse|scriptorium/.test(milestone) || bedsShort > 0) && clan.stockpile.stone < 24 && counts.market &&
       clan.stockpile.gold >= 40 && (clan.lastStoneBuyYear ?? -1) < world.year) {
     clan.lastStoneBuyYear = world.year;
     const load = Math.min(30, Math.floor((clan.stockpile.gold - 20) / 2));
@@ -541,7 +583,8 @@ export function executeSelfBuild(
   if (stageOrd >= 3 && !counts.monument && (t.piety >= 60 || t.ambition >= 65)) {
     desiredQueue.push('monument');
   }
-  if ((counts.road || 0) < 4) desiredQueue.push('road');
+  // A blueprint town paves its reserved streets as its land reaches them, so new plots get a street to front
+  if ((counts.road || 0) < 4 || (capital.blueprint && (counts.road || 0) < 60 && (bedsShort > 0 || rng.chance(0.4)))) desiredQueue.push('road');
 
   for (const bType of desiredQueue) {
     if (!canAffordBuilding(clan, bType)) continue;
@@ -549,6 +592,33 @@ export function executeSelfBuild(
     if (spot) {
       placeBuilding(world, spot.r, spot.c, bType, clan.id);
       return;
+    }
+    // A reserved plot of the town plan sits under a rival's border: that is a land dispute
+    if ((bType === 'house' || bType === 'farm') && capital.blueprint) {
+      const want = bType === 'house' ? 'H' : 'F';
+      const blocked = world.grid.flat().find((tl) => tl.ownerClanId && tl.ownerClanId !== clan.id && !tl.building &&
+        zoneAt(capital, tl.r, tl.c) === want);
+      if (blocked) raiseLandDispute(world, clan.id, blocked.ownerClanId!, { r: blocked.r, c: blocked.c }, 'blueprint', rng);
+    }
+  }
+  // Expansion scanner: idle timber and grain plus a vacant town site of a vanished clan nearby, with the clan at
+  // peace and not spread too thin (one town per twenty folk), sends settlers to take the old site
+  const towns = Object.values(world.settlements).filter((s) => s.clanId === clan.id).length;
+  if (pop >= 14 && towns < 1 + Math.floor(pop / 20) && clan.stockpile.wood >= 60 && hasFoodSurplus(clan, pop) &&
+      !hasTenseNeighbor) {
+    const site = vacantTownSites(world)
+      .map((s) => ({ s, d: Math.hypot(s.centerR - capital.centerR, s.centerC - capital.centerC) }))
+      .filter(({ d }) => d <= 20)
+      .sort((x, y) => x.d - y.d || x.s.id.localeCompare(y.s.id))[0]?.s;
+    if (site) {
+      const spot = world.grid.flat()
+        .filter((tl) => Math.hypot(tl.r - site.centerR, tl.c - site.centerC) <= 2.5 && !tl.building && !tl.ownerClanId &&
+          landClaimableBy(tl, clan.id) && TERRAIN_INFO[tl.terrain].passable && TERRAIN_INFO[tl.terrain].buildable &&
+          tl.r >= 2 && tl.c >= 2 && tl.r < world.gridSize - 2 && tl.c < world.gridSize - 2 && spacedFromTowns(world, tl.r, tl.c))
+        .sort((x, y) => Math.hypot(x.r - site.centerR, x.c - site.centerC) - Math.hypot(y.r - site.centerR, y.c - site.centerC))[0];
+      if (spot && tryFoundOutpost(world, clan, capital, rng, { r: spot.r, c: spot.c })) {
+        site.resettledBy = clan.id;
+      }
     }
   }
 }
@@ -574,6 +644,15 @@ function findBuildSpot(
       if (!res.ok) continue;
       const tile = world.grid[r][c];
       let score = 10 - Math.hypot(dr, dc);
+      // On a blueprint, each building goes to the slot reserved for its kind; streets open up plots first
+      const zone = zoneAt(settlement, r, c);
+      if (zone && zone === homeZone(type)) score += 6;
+      if (type === 'road' && zone === 'R') {
+        score += 10 + [[-1, 0], [1, 0], [0, -1], [0, 1]].filter(([a, b]) => {
+          const z = zoneAt(settlement, r + a, c + b);
+          return (z === 'H' || z === 'M') && !world.grid[r + a]?.[c + b]?.building;
+        }).length * 2;
+      }
       if (type === 'farm' && tile.terrain === 'grassland') score += 6;
       if (type === 'lumber_camp' && tile.terrain === 'forest') score += 6;
       if (type === 'mine' && (tile.terrain === 'mountains' || tile.resource === 'iron' || tile.resource === 'gold')) score += 8;
@@ -599,13 +678,14 @@ function tryFoundOutpost(
   world: WorldState,
   clan: Clan,
   capital: Settlement,
-  rng: SeededRNG
-) {
-  let bestTile: { r: number; c: number } | null = null;
-  let bestScore = -999;
+  rng: SeededRNG,
+  forced?: { r: number; c: number },
+): boolean {
+  let bestTile: { r: number; c: number } | null = forced ?? null;
+  let bestScore = forced ? Infinity : -999;
 
   const seeksMountain = clan.stockpile.iron < 8 || clan.stockpile.stone < 16;
-  for (let r = 2; r < world.gridSize - 2; r++) {
+  for (let r = 2; r < world.gridSize - 2 && !forced; r++) {
     for (let c = 2; c < world.gridSize - 2; c++) {
       const tile = world.grid[r][c];
       if (tile.ownerClanId || tile.building || !TERRAIN_INFO[tile.terrain].passable) continue;
@@ -634,7 +714,7 @@ function tryFoundOutpost(
     }
   }
 
-  if (!bestTile) return;
+  if (!bestTile) return false;
   const usedNames = new Set(Object.values(world.settlements).map((s) => s.name));
   const sName = SETTLEMENT_NAMES.find((n) => !usedNames.has(n)) || `${clan.name}stead`;
   const sid = nextId(world, 'set');
@@ -654,6 +734,7 @@ function tryFoundOutpost(
     lastUnderAttackDays: 0,
   };
   world.settlements[sid] = outpost;
+  outpost.blueprint = chooseBlueprint(world, clan, bestTile.r, bestTile.c, rng);
   clan.stockpile.wood = Math.max(0, clan.stockpile.wood - 20);
 
   // Move 5 adults to outpost
@@ -670,8 +751,10 @@ function tryFoundOutpost(
   // A new town is laid out like the capital: a seat on the centre, plaza and short avenues, a first cottage
   placeBuilding(world, bestTile.r, bestTile.c, 'longhouse', clan.id, { instant: true, free: true });
   for (const t of foundingStreets(world, outpost, 4)) placeBuilding(world, t.r, t.c, 'road', clan.id, { instant: true, free: true });
+  updateTerritory(world);
   const plot = world.grid.flat()
-    .filter((t) => ringOf(outpost, t.r, t.c) === 2)
+    .filter((t) => ringOf(outpost, t.r, t.c) >= 1 && ringOf(outpost, t.r, t.c) <= 3)
+    .sort((a, b) => ringOf(outpost, a.r, a.c) - ringOf(outpost, b.r, b.c))
     .find((t) => !!placeBuilding(world, t.r, t.c, 'house', clan.id, { instant: true, free: true }));
   if (plot) for (const m of movers) m.homeTile = { r: plot.r, c: plot.c };
   updateTerritory(world);
@@ -684,4 +767,5 @@ function tryFoundOutpost(
     r: bestTile.r,
     c: bestTile.c,
   });
+  return true;
 }

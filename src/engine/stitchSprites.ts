@@ -336,10 +336,43 @@ export function drawRoadFlankTrees(
  * axis 'r' = the wall runs to its row neighbours (lower-left to upper-right on screen, as drawn on the sheet),
  * 'c' = to its column neighbours (mirrored), 'corner' = both.
  */
+/** The era defence piece for a wall, gate or tower tier, from the era palisade, concrete and tower sheets. */
+export function eraDefencePiece(
+  type: 'wall' | 'gatehouse' | 'watchtower', tier: number, axis: 'r' | 'c' | 'corner', arcane = false,
+): [string, string] | null {
+  if (type === 'watchtower') {
+    if (tier >= 4) return ['con4', 'bunker'];
+    if (arcane && tier >= 3) return ['etowers', 'era3'];
+    if (tier >= 2) return ['etowers', 'era2'];
+    return ['pal4', 'tower'];
+  }
+  if (type === 'gatehouse') return tier >= 4 ? ['con4', 'gate'] : tier <= 1 ? ['pal4', 'gate'] : null;
+  if (tier >= 4) return axis === 'corner' ? ['con4', 'bunker'] : ['con4', axis === 'c' ? 'wall_c' : 'wall_r'];
+  if (tier <= 1) return axis === 'corner' ? ['pal4', 'tower'] : ['pal4', axis === 'c' ? 'wall_c' : 'wall_r'];
+  return null;
+}
+
 export function drawStitchDefence(
-  ctx: CanvasRenderingContext2D, type: 'wall' | 'gatehouse', tier: number, axis: 'r' | 'c' | 'corner',
-  ox: number, oy: number, alpha = 1, breached = false,
+  ctx: CanvasRenderingContext2D, type: 'wall' | 'gatehouse' | 'watchtower', tier: number, axis: 'r' | 'c' | 'corner',
+  ox: number, oy: number, alpha = 1, breached = false, arcane = false,
 ): boolean {
+  // The era sheets first: timber palisade (Era 1), concrete blast walls and bunkers (Era 4), the era towers
+  const era = eraDefencePiece(type, tier, axis, arcane);
+  if (era && frameOf(era[0], era[1])) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (breached) {
+      ctx.beginPath();
+      ctx.rect(ox - 40, oy - 60, 208, 228);
+      ctx.rect(ox + 52, oy - 60, 24, 228);
+      ctx.clip('evenodd');
+    }
+    // A gate across a column-running wall faces the other way
+    drawStitchFrame(ctx, era[0], era[1], ox + 64, oy + 96, fitScale(era[0], era[1]), type === 'gatehouse' && axis === 'c');
+    ctx.restore();
+    return true;
+  }
+  if (type === 'watchtower') return false;
   // Grassless modular sheet first: palisades in both directions, the palisade corner and the gatehouse
   const modular = type === 'gatehouse' ? 'gatehouse'
     : tier <= 1 ? (axis === 'corner' ? 'palisade_corner' : axis === 'c' ? 'palisade_c' : 'palisade_r') : null;

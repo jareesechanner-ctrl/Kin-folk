@@ -37,6 +37,7 @@ import {
 } from './sim/creatorPowers';
 import { getClanPeople } from './sim/people';
 import { SeededRNG } from './sim/rng';
+import { resolveLandDispute } from './sim/landDisputes';
 import { requestClaudeReflection, requestEventSpeech } from './sim/llmClient';
 import { ACTIVE_SLOT_KEY, checkRealmUnification, loadWorldFromSlot, stepDay } from './sim/simulation';
 import {
@@ -585,6 +586,15 @@ export default function App() {
             }}
             onOpenBattleReport={(reportId) => setActiveBattleReportId(reportId)}
             onOpenPersonProfile={(personId) => setActivePersonProfileId(personId)}
+            onResolveDispute={(disputeId, path) => {
+              let msg = '';
+              mutateWorld((w) => {
+                const rng = new SeededRNG(w.rngState);
+                msg = resolveLandDispute(w, disputeId, path, rng, true);
+                w.rngState = rng.state;
+              });
+              if (msg) showNotice(msg);
+            }}
             onClose={() => setRightOpen(false)}
           />
         )}

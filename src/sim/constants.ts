@@ -49,9 +49,9 @@ export const WEAPON_TIERS = [
 ];
 
 export const WALL_TIERS: Record<
-  1 | 2 | 3,
+  1 | 2 | 3 | 4,
   {
-    tier: 1 | 2 | 3;
+    tier: 1 | 2 | 3 | 4;
     name: string;
     defenseBonus: number;
     maxHp: number;
@@ -82,6 +82,14 @@ export const WALL_TIERS: Record<
     maxHp: 420,
     upgradeCost: { stone: 28, iron: 6, gold: 8 },
     description: 'Reinforced stone ramparts with towers and iron bracing.',
+  },
+  4: {
+    tier: 4,
+    name: 'Concrete Blast Wall',
+    defenseBonus: 72,
+    maxHp: 560,
+    upgradeCost: { stone: 30, iron: 10, gold: 10 },
+    description: 'Poured concrete barriers behind sandbags and razor wire, with pillbox bunkers at the corners.',
   },
 };
 
@@ -308,7 +316,8 @@ export const BUILDINGS: Record<BuildingType, BuildingSpec> = {
     type: 'house',
     label: 'Home',
     tileId: 'b01_cottage_red',
-    cost: { wood: 10, clay: 2 },
+    // Wattle and thatch: a hut needs only timber, so no clan is ever stuck unable to house its people
+    cost: { wood: 12 },
     buildWork: 14,
     unlockStage: 'Hamlet',
     housing: 3,

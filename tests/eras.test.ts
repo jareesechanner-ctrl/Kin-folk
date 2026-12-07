@@ -16,7 +16,7 @@ test('buildings, walls and cavalry wait for their era', () => {
   assert.match(eraProblem({ era: 2 }, 'scriptorium')!, /Kingdom & Siege/);
   assert.match(eraProblem({ era: 3 }, 'alchemist')!, /High & Arcane/);
   assert.equal(eraProblem({ era: 4 }, 'alchemist'), null);
-  assert.deepEqual([1, 2, 3, 4].map((era) => maxWallTier({ era: era as 1 | 2 | 3 | 4 })), [1, 2, 3, 3]);
+  assert.deepEqual([1, 2, 3, 4].map((era) => maxWallTier({ era: era as 1 | 2 | 3 | 4 })), [1, 2, 3, 4]);
 
   const world = createInitialWorld();
   const clan = Object.values(world.clans)[0];

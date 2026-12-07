@@ -123,7 +123,7 @@ export interface BuildingInstance {
   stage: ConstructionStage;
   hp: number;
   maxHp: number;
-  wallTier?: 1 | 2 | 3; // 1 = Timber Palisade, 2 = Stone Wall, 3 = Gatehouse Keep
+  wallTier?: 1 | 2 | 3 | 4; // 1 Timber Palisade, 2 Stone Wall, 3 Fortified Wall, 4 Concrete Blast Wall
   roadTier?: RoadTier;
   /** Homes: 1 thatch hut, 2 timber townhouse, 3 stone manor. */
   houseTier?: 1 | 2 | 3 | 4;
@@ -156,6 +156,19 @@ export interface TileData {
   massifSpan?: 2 | 3;
   massifOrigin?: boolean;
   carvedVariant?: 'quarry' | 'mine';
+  /** An old road laid on a story base map: walked like a road, built over freely. */
+  ancientRoad?: 'dirt' | 'cobble';
+  /** Ancient ruin stones from a story base map. */
+  ruin?: boolean;
+  /** High snowfield (Frostborn Pass): farms yield less. */
+  snowbound?: boolean;
+  /** Land succession after a clan dies: abandoned (grace), then ruins, then free (see lifecycle.ts). */
+  landState?: 'abandoned' | 'ruins';
+  formerOwner?: string;
+  landSince?: number;
+  /** During the grace window only the heir (conqueror or ally) may take the land. */
+  heirClanId?: string;
+  salvage?: number;
   clearingTask?: {
     clanId: string;
     progress: number; // 0..100
@@ -319,6 +332,12 @@ export interface Settlement {
   plagueDays: number;
   recentWeddingDays: number;
   lastUnderAttackDays: number;
+  /** Town layout template stamped round the Keep as reserved zones (see townBlueprints.ts). */
+  blueprint?: import('./townBlueprints').TownBlueprint;
+  /** Year the clan holding this town vanished, leaving it abandoned. */
+  abandonedYear?: number;
+  /** Clan that founded a new town on this abandoned site. */
+  resettledBy?: string;
 }
 
 export interface ResourceStockpile {
@@ -389,6 +408,10 @@ export interface Clan {
   eraSinceYear?: number;
   /** Year the clan last bought stone at market (once a year at most). */
   lastStoneBuyYear?: number;
+  /** Day the clan last sold surplus timber and grain at market. */
+  lastSurplusSaleSeason?: number;
+  /** Day the clan fell to two or fewer people (or no adults); it dissolves if this lasts two years. */
+  unviableSince?: number;
   /** The leader's latest yearly reflection. */
   reflection?: ClanReflection;
   /** Relics claimed by the clan's expeditions. */
@@ -440,6 +463,30 @@ export interface DiplomaticRelation {
   lastActionYear: number;
   /** Year the current war began. */
   warSince?: number;
+  /** A land pact or Blood Pact let each clan's roads cross the other's land. */
+  openBorders?: boolean;
+  /** Sealed by a dispute marriage. */
+  bloodPact?: boolean;
+}
+
+export type LandDisputePath = 'negotiate' | 'marriage' | 'war';
+
+/** A clash over land: a town blueprint slot or the realm road blocked by another clan's border. */
+export interface LandDispute {
+  id: string;
+  claimantId: string;
+  ownerId: string;
+  tiles: { r: number; c: number }[];
+  aim: 'road' | 'blueprint';
+  year: number;
+  season: Season;
+  /** World day count when raised. */
+  day: number;
+  status: 'open' | 'pact' | 'refused' | 'marriage' | 'war' | 'seized' | 'failed' | 'lapsed';
+  chosen?: LandDisputePath;
+  byPlayer?: boolean;
+  /** Earlier refused offers between the pair: each one makes war likelier. */
+  strikes?: number;
 }
 
 export type ArmyUnitType =
@@ -504,6 +551,8 @@ export interface BattleModifier {
 
 export interface BattleReport {
   armyId?: string;
+  /** World day count when the battle ended (for matching against land disputes). */
+  totalDays?: number;
   wounded?: { id: string; name: string; role: string }[];
   buildingsLost?: string[];
   brave?: string[];
@@ -728,6 +777,9 @@ export interface WorldState {
   relicSites?: RelicSite[];
   /** Story beats that have already fired (each once per world). */
   storyBeats?: string[];
+  /** Hand-laid starting map, when the story has one. */
+  baseMap?: import('./baseMaps').BaseMapId;
+  landDisputes?: LandDispute[];
   battleReports: BattleReport[];
   events: WorldEvent[];
   chronicle: ChronicleEntry[];

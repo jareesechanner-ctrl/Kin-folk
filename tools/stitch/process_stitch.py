@@ -138,6 +138,22 @@ SHEETS = [
     # Straight grassless stone walls (2x1 on the sheet, drawn one tile wide). 'r' runs lower-left to upper-right.
     dict(src='straight_stone_walls_2x1_grassless_chroma_key', id='swalls', kind='prop', key='magenta',
          boxes={'stone_r': (70, 165, 466, 496), 'stone_c': (550, 165, 946, 496)}, footprint=True, width=128, neutral=True),
+    # Era defences, sliced into modular pieces. Walls run one tile ('r' lower-left to upper-right, 'c' the other way);
+    # towers, bunkers and gates stand on one tile. Era 1 timber palisade:
+    dict(src='era_1_palisade_defenses_2x2_grassless_chroma_key', id='pal4', kind='prop', key='magenta',
+         boxes={'wall_r': (12, 12, 500, 500), 'wall_c': (524, 12, 1012, 500),
+                'tower': (12, 524, 500, 1012), 'gate': (524, 524, 1012, 1012)},
+         footprint=True, widths={'wall_r': 128, 'wall_c': 128, 'tower': 84, 'gate': 122}),
+    # Era 4 concrete blast walls with razor wire, the sandbagged pillbox bunker and the checkpoint gate
+    dict(src='era_4_concrete_defenses_2x2_grassless_chroma_key', id='con4', kind='prop', key='magenta',
+         boxes={'wall_r': (12, 12, 500, 500), 'wall_c': (524, 12, 1012, 500),
+                'bunker': (12, 524, 500, 1012), 'gate': (524, 524, 1012, 1012)},
+         footprint=True, neutral=True, widths={'wall_r': 128, 'wall_c': 128, 'bunker': 104, 'gate': 124}),
+    # The four era towers: palisade watch platform, stone tower on its wall, the arcane keep, the concrete bunker
+    dict(src='4_era_defenses_progression_grassless_chroma_key', id='etowers', kind='prop', key='magenta',
+         boxes={'era1': (12, 12, 500, 500), 'era2': (524, 12, 1012, 500),
+                'era3': (12, 524, 500, 1012), 'era4': (524, 524, 1012, 1012)},
+         footprint=True, widths={'era1': 120, 'era2': 124, 'era3': 112, 'era4': 120}),
     # Town tiers, housing growth and research buildings
     dict(src='castles_houses_schools_research_chroma_key', id='castles', kind='iso', key='green', cols=3, rows=3,
          names=['motte_keep', 'stone_castle', 'great_hall', 'thatch_hut', 'townhouse', 'stone_manor',

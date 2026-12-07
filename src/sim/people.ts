@@ -249,6 +249,7 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
   }
 
   let assignedBuilders = 0;
+  let assignedFarmers = 0;
   let assignedClearers = 0;
   const maxBuilders = unfinished.length > 0 ? Math.min(4, Math.max(2, unfinished.length * 2)) : 0;
   const maxClearers = clearingSites.length > 0 ? Math.min(3, clearingSites.length * 2) : 0;
@@ -309,8 +310,18 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
       continue;
     }
 
-    // Builders if construction is pending
-    if (unfinished.length > 0 && (assignedBuilders < maxBuilders || p.job === 'builder' || rng.chance(0.25))) {
+    // Food crisis first: no building crew may leave the fields empty while the granary runs dry
+    if (clan.stockpile.food < members.length * 6 && farms.length > 0 && assignedFarmers < Math.max(2, Math.ceil(members.length / 4))) {
+      const f = farms[assignedFarmers % farms.length];
+      p.job = 'farmer';
+      p.workTile = { r: f.r, c: f.c };
+      assignedFarmers++;
+      continue;
+    }
+
+    // Builders if construction is pending (a few extra hands may stay on, never the whole clan)
+    if (unfinished.length > 0 && (assignedBuilders < maxBuilders ||
+        ((p.job === 'builder' || rng.chance(0.25)) && assignedBuilders < maxBuilders + 2))) {
       const target = unfinished[assignedBuilders % unfinished.length];
       p.job = 'builder';
       p.workTile = { r: target.r, c: target.c };
@@ -495,7 +506,8 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
       } else if (p.job === 'farmer') {
         const wayBonus = clan.culture.wayOfLife === 'Farmers' || clan.culture.wayOfLife === 'Herders' ? 1.25 : 1.0;
         const dockBonus = wt?.terrain === 'coast' || wt?.terrain === 'river' ? 1.15 : 1.0;
-        foodProducedToday += 1.28 * sfx.foodYieldMult * eff * wayBonus * dockBonus * blessMult * granaryBonus;
+        const snowMult = wt?.snowbound ? 0.6 : 1.0; // high snowfields grow little
+        foodProducedToday += 1.28 * sfx.foodYieldMult * eff * wayBonus * dockBonus * blessMult * granaryBonus * snowMult;
         if (wt?.resource === 'herbs') clan.stockpile.herbs += 0.08 * eff;
         // Clay pits dug at the field edge on clay ground (floodplains and riverbanks)
         if (wt?.resource === 'clay') clan.stockpile.clay += 0.06 * eff;

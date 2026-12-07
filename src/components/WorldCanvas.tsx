@@ -882,9 +882,12 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           // Trench and scaffolding stages come from the construction sheet
           if (!b.breached && (b.stage === 'foundation' || b.stage === 'framing') &&
               drawStitchTile(ctx, ['construction', b.stage], ox, oy)) return;
-          if (b.type === 'wall' || b.type === 'gatehouse') {
+          if (b.type === 'wall' || b.type === 'gatehouse' || b.type === 'watchtower') {
             const alpha = b.stage === 'finishing' && !b.breached ? 0.85 : 1;
-            if (drawStitchDefence(ctx, b.type, tier, axis, ox, oy, alpha, b.breached)) return;
+            // Wizard clans of the High & Arcane era raise the warded arcane keep as their tower
+            const arcane = (w.clans[b.clanId]?.era ?? 1) >= 4 && w.grid.some((row) => row.some((t) =>
+              t.building?.clanId === b.clanId && t.building.type === 'alchemist' && t.building.stage === 'complete'));
+            if (drawStitchDefence(ctx, b.type, tier, axis, ox, oy, alpha, b.breached, arcane)) return;
           }
         }
         if (b.breached) {
@@ -1421,6 +1424,36 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
 
           const isRiverBridge = isBridge(tile);
           if (isRiverBridge) drawRiverBridge(ox, oy, r, c);
+
+          // Story base map features: snowfields, the old roads and the ancient ruins
+          if (tile.snowbound && terrain === 'grassland') {
+            ctx.save();
+            drawDiamond(ox, oy);
+            ctx.fillStyle = w.season === 'Summer' ? 'rgba(236, 242, 248, 0.45)' : 'rgba(244, 248, 252, 0.78)';
+            ctx.fill();
+            ctx.fillStyle = 'rgba(170, 190, 210, 0.5)';
+            for (let i = 0; i < 6; i++) ctx.fillRect(ox + 20 + tileNoise(r, c, i) * 88, oy + 72 + tileNoise(r, c, i + 9) * 44, 3, 1.5);
+            ctx.restore();
+          }
+          if (tile.ancientRoad && !tile.building) {
+            const old = (dr: number, dc: number) => {
+              const n = w.grid[r + dr]?.[c + dc];
+              return !!n && (!!n.ancientRoad || ['road', 'bridge', 'gatehouse'].includes(n.building?.type ?? '') ||
+                (n.terrain === 'river' && n.visualTileId === 'c07_river_ford_stone'));
+            };
+            drawProceduralRoad(ctx, roadMask(old), tile.ancientRoad, ox, oy, r, c, 0.85);
+          }
+          if (tile.ruin && !tile.building && (r + c) % 2 === 0) {
+            drawStitchTile(ctx, stitchRuinArt((r * 7 + c) % 3 === 0 ? 'monument' : (r + c) % 4 === 0 ? 'watchtower' : 'house', r, c), ox, oy);
+          } else if (tile.ruin && !tile.building) {
+            ctx.save();
+            drawDiamond(ox, oy);
+            ctx.fillStyle = 'rgba(70, 60, 52, 0.35)';
+            ctx.fill();
+            ctx.fillStyle = 'rgba(150, 140, 128, 0.9)';
+            for (let i = 0; i < 7; i++) ctx.fillRect(ox + 30 + tileNoise(r, c, i) * 68, oy + 80 + tileNoise(r, c, i + 4) * 30, 5, 3);
+            ctx.restore();
+          }
 
           // Draw Building on top of terrain with 4 distinct isometric construction stages
           if (tile.building) {

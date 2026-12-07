@@ -1,3 +1,5 @@
+import { relationKey } from './diplomacy';
+import { landClaimableBy } from './lifecycle';
 import { eraOf, eraProblem, maxWallTier, updateClanEras } from './eras';
 import { zoningProblem } from './cityPlan';
 import { extractionSiteProblem } from './terrainRules';
@@ -65,7 +67,8 @@ export function canPlaceBuilding(
   c: number,
   type: BuildingType,
   clanId: string,
-  ignoreStageLock = false
+  ignoreStageLock = false,
+  trunk = false
 ): { ok: boolean; reason?: string } {
   const tile = world.grid[r]?.[c];
   if (!tile) return { ok: false, reason: 'Out of bounds' };
@@ -76,7 +79,11 @@ export function canPlaceBuilding(
   if (tile.building && !gateOnRoad) return { ok: false, reason: 'Tile already occupied by a building' };
 
   const nearby = NEIGHBOURS.map(([dr, dc]) => world.grid[r + dr]?.[c + dc]);
-  if (tile.ownerClanId && tile.ownerClanId !== clanId) return { ok: false, reason: 'Another clan owns this tile' };
+  // Open borders (a land pact or Blood Pact) let a clan carry its road across the other's land
+  const passage = (type === 'road' || type === 'bridge') && !!tile.ownerClanId &&
+    !!world.relations[relationKey(clanId, tile.ownerClanId)]?.openBorders;
+  if (tile.ownerClanId && tile.ownerClanId !== clanId && !passage) return { ok: false, reason: 'Another clan owns this tile' };
+  if (!landClaimableBy(tile, clanId)) return { ok: false, reason: 'This land was abandoned this season; only the heir may claim it yet' };
   if (tile.clearingTask) return { ok: false, reason: 'Land clearing is still underway' };
   if ((tile.terrain === 'river' && type !== 'bridge') ||
       (tile.terrain === 'mountains' && type !== 'mine' && type !== 'quarry')) {
@@ -124,7 +131,8 @@ export function canPlaceBuilding(
   const era = ignoreStageLock ? null : eraProblem(world.clans[clanId] ?? {}, type);
   if (era) return { ok: false, reason: era };
 
-  const zoning = zoningProblem(world, r, c, type, clanId);
+  // A trunk road between towns runs out past the town plan; it only has to join the way it came from
+  const zoning = trunk && (type === 'road' || type === 'bridge') ? null : zoningProblem(world, r, c, type, clanId);
   if (zoning) return { ok: false, reason: zoning };
 
   return { ok: true };
@@ -136,11 +144,11 @@ export function placeBuilding(
   c: number,
   type: BuildingType,
   clanId: string,
-  opts?: { instant?: boolean; free?: boolean; roadTier?: RoadTier }
+  opts?: { instant?: boolean; free?: boolean; roadTier?: RoadTier; trunk?: boolean }
 ): BuildingInstance | null {
   const tile = world.grid[r]?.[c];
   const clan = world.clans[clanId];
-  if (!tile || !clan || !canPlaceBuilding(world, r, c, type, clanId, !!opts?.free).ok) return null;
+  if (!tile || !clan || !canPlaceBuilding(world, r, c, type, clanId, !!opts?.free, !!opts?.trunk).ok) return null;
 
   let roadTier: RoadTier | undefined = opts?.roadTier;
   if (!opts?.free) {
@@ -289,17 +297,17 @@ export function canUpgradeWall(
   r: number,
   c: number,
   free = false
-): { ok: boolean; nextTier?: 2 | 3; reason?: string } {
+): { ok: boolean; nextTier?: 2 | 3 | 4; reason?: string } {
   const tile = world.grid[r]?.[c];
   const b = tile?.building;
   if (!b || !['wall', 'gatehouse', 'watchtower'].includes(b.type)) return { ok: false, reason: 'No wall on this tile' };
   if (b.stage !== 'complete') return { ok: false, reason: 'Finish construction first' };
   const currTier = b.wallTier || 1;
   if (b.hp < b.maxHp || b.breached) return { ok: false, reason: 'Builders must finish repairs before upgrading' };
-  if (currTier >= (b.type === 'wall' ? 3 : 2)) return { ok: false, reason: 'Maximum fortification tier' };
+  if (currTier >= 4) return { ok: false, reason: 'Maximum fortification tier' };
   const owner = world.clans[b.clanId];
-  if (owner && currTier >= maxWallTier(owner)) return { ok: false, reason: 'Stone walls need a later era' };
-  const nextTier = (currTier + 1) as 2 | 3;
+  if (owner && currTier >= maxWallTier(owner)) return { ok: false, reason: currTier >= 3 ? 'Concrete defences need the High & Arcane era' : 'Stone walls need a later era' };
+  const nextTier = (currTier + 1) as 2 | 3 | 4;
   if (!free) {
     const clan = world.clans[b.clanId];
     if (!clan) return { ok: false, reason: 'Missing clan' };
@@ -340,7 +348,7 @@ export function upgradeWall(
   b.maxHp = nextSpec.maxHp;
   b.hp = nextSpec.maxHp;
   b.breached = false;
-  const label = b.type === 'wall' ? nextSpec.name : 'Stone ' + BUILDINGS[b.type].label;
+  const label = b.type === 'wall' ? nextSpec.name : `${['', 'Timber', 'Stone', 'Fortified', 'Concrete'][check.nextTier]} ${BUILDINGS[b.type].label}`;
   addEvent(world, {
     category: 'clan',
     title: `${clan.name} upgrades border ${label}`,
@@ -477,6 +485,13 @@ export function updateTerritory(world: WorldState) {
     for (let c = 0; c < world.gridSize; c++) {
       const tile = world.grid[r][c];
       if (tile.ownerClanId || tile.terrain === 'lake') continue;
+      // Land in its grace season after a clan died goes to no one but the heir
+      if (tile.landState === 'abandoned') {
+        const heir = tile.heirClanId ? world.clans[tile.heirClanId] : null;
+        const seat = heir?.alive ? settlements.find((s) => s.clanId === heir.id) : undefined;
+        if (seat) { tile.ownerClanId = heir!.id; tile.settlementId = seat.id; }
+        continue;
+      }
 
       let best: Settlement | null = null;
       let bestScore = Infinity;
@@ -539,6 +554,9 @@ export function updateRealmShares(world: WorldState) {
 }
 
 export function canCloseFortification(world: WorldState, building: BuildingInstance) {
-  return building.type !== 'wall' && building.type !== 'gatehouse' ||
-    !blocksTileEditing(world, building.r, building.c);
+  if (building.type !== 'wall' && building.type !== 'gatehouse') return true;
+  // The clan's own folk (its builders above all) step aside to let the wall close; armies and strangers do not
+  const here = (pos: { r: number; c: number }) => Math.round(pos.r) === building.r && Math.round(pos.c) === building.c;
+  if (world.armies.some(here)) return false;
+  return !Object.values(world.people).some((p) => p.alive && p.clanId !== building.clanId && here(p.pos));
 }

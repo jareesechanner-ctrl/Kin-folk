@@ -256,6 +256,7 @@ test('settlement placement rules reject mountain farms and inland docks', () => 
   const world = createInitialWorld();
   const clan = Object.values(world.clans)[0];
   const town = Object.values(world.settlements).find(s => s.clanId === clan.id)!;
+  town.blueprint = undefined; // the plain ring plan; blueprint slots are covered in city-plan.test.ts
   const site = world.grid[town.centerR][town.centerC + 1];
   site.building = null;
   site.terrain = 'mountains';

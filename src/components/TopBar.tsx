@@ -2,6 +2,7 @@ import React from 'react';
 import {
   BookOpen,
   Crown,
+  Flag,
   HelpCircle,
   Pause,
   Play,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import { PLAYER_SPEEDS, TIME_SPEEDS } from '../sim/constants';
 import { TimeSpeed, WorldState } from '../sim/types';
+import { realmGoalFor, realmProgress } from '../sim/realmGoal';
 
 interface TopBarProps {
   world: WorldState;
@@ -42,6 +44,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenHelp,
   onStopFollow,
 }) => {
+  const realm = { goal: realmGoalFor(world), p: realmProgress(world) };
   return (
     <header className="h-11 bg-[#faf8f5] border-b border-stone-200 px-3 lg:px-4 flex items-center justify-between gap-2 lg:gap-4 shrink-0 z-30 overflow-hidden">
       {/* Zone 1: Brand wordmark */}
@@ -97,6 +100,12 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span className="text-stone-400">·</span>
             <span>{clanCount}/6</span>
             <span className="hidden xl:inline">clans</span>
+          </span>
+          <span className="inline-flex items-center gap-1 text-emerald-800"
+            title={`${realm.goal.title}: ${realm.goal.goal}\nRoads ${Math.round(realm.p.roads * 100)}% (${realm.p.joinedPairs}/${realm.p.pairs} capitals joined) · Eras ${Math.round(realm.p.eras * 100)}% · Landmark ${Math.round(realm.p.landmark * 100)}% (${realm.goal.landmark}) · Cities ${Math.round(realm.p.cities * 100)}%`}>
+            <Flag className="w-3.5 h-3.5 text-emerald-600" />
+            <span className="hidden xl:inline">Realm</span>
+            <span>{realm.p.total}%</span>
           </span>
           <span className="inline-flex items-center gap-1 text-amber-800" title="Divine Favour regenerates each day and season">
             <Sparkles className="w-3.5 h-3.5 text-amber-600" />

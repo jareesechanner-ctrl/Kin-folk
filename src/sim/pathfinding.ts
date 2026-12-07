@@ -52,7 +52,7 @@ export function tileMoveCost(world: WorldState, r: number, c: number, opts: Path
   const base = baseMoveCost(world, r, c, opts);
   if (!opts.streets || !Number.isFinite(base)) return base;
   const b = world.grid[r][c].building;
-  const street = !!b && (b.type === 'road' || b.type === 'bridge' || b.type === 'gatehouse');
+  const street = (!!b && (b.type === 'road' || b.type === 'bridge' || b.type === 'gatehouse')) || (!b && !!world.grid[r][c].ancientRoad);
   return street ? base : base * OFF_STREET_FACTOR;
 }
 
@@ -72,6 +72,10 @@ function baseMoveCost(world: WorldState, r: number, c: number, opts: PathOptions
     return world.season === 'Winter' ? cost.winter : cost.normal;
   }
   if (b?.type === 'farm') return 1;
+  if (tile.ancientRoad && !b) {
+    const cost = ROAD_MOVE_COST[tile.ancientRoad];
+    return world.season === 'Winter' ? cost.winter : cost.normal;
+  }
   if (tile.terrain === 'forest') return opts.mounted ? 3 : 2;
   if (tile.terrain === 'hills') return 3;
   if (tile.terrain === 'marsh') return 4;

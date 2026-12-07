@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { canPlaceBuilding } from '../src/sim/buildings';
-import { MIN_TOWN_SPACING, ringOf, wallRingTiles } from '../src/sim/cityPlan';
+import { BASE_MAP_FALLBACK_SPACING, MIN_TOWN_SPACING, ringOf, wallRingTiles } from '../src/sim/cityPlan';
 import { extractionSiteProblem } from '../src/sim/terrainRules';
 import { createInitialWorld } from '../src/sim/worldGen';
 
@@ -10,7 +10,7 @@ test('towns start with a paved plaza and two avenues, and stay far apart', () =>
   const towns = Object.values(world.settlements);
   for (const a of towns) {
     for (const b of towns) {
-      if (a !== b) assert.ok(Math.hypot(a.centerR - b.centerR, a.centerC - b.centerC) >= MIN_TOWN_SPACING);
+      if (a !== b) assert.ok(Math.hypot(a.centerR - b.centerR, a.centerC - b.centerC) >= (world.baseMap ? BASE_MAP_FALLBACK_SPACING : MIN_TOWN_SPACING));
     }
     const roads = world.grid.flat().filter((t) => t.building?.type === 'road' && t.building.clanId === a.clanId);
     assert.ok(roads.length >= 6, `${a.name} has a plaza and avenues`);
@@ -26,6 +26,7 @@ test('towns start with a paved plaza and two avenues, and stay far apart', () =>
 test('zoning: houses front a street in the inner ring, farms stay outside, walls grow from gatehouses', () => {
   const world = createInitialWorld();
   const town = Object.values(world.settlements)[0];
+  town.blueprint = undefined; // a town without a blueprint keeps the plain ring plan
   const clan = town.clanId;
   const free = (ring: number) => world.grid.flat().filter((t) => ringOf(town, t.r, t.c) === ring);
   for (const t of free(2)) t.terrain = 'grassland';

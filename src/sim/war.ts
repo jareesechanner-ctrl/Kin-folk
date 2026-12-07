@@ -1,3 +1,4 @@
+import { abandonClanLand, refugeHaven } from './lifecycle';
 import { canFieldCavalry } from './eras';
 import { BUILDINGS, SEASON_EFFECTS, TERRAIN_INFO, WALL_TIERS, WEAPON_TIERS } from './constants';
 import { updateSettlementStages, updateTerritory } from './buildings';
@@ -351,7 +352,7 @@ export function getBattleForces(world: WorldState, army: ArmyGroup) {
       if (b.clanId === defender.id && b.type === 'smithy') defSmithy = true;
       if (b.settlementId === target.id) {
         if (b.type === 'wall' || b.type === 'gatehouse') {
-          const tier = (b.wallTier || 1) as 1 | 2 | 3;
+          const tier = (b.wallTier || 1) as 1 | 2 | 3 | 4;
           const baseDef = WALL_TIERS[tier].defenseBonus;
           wallDefense += b.breached ? Math.round(baseDef * 0.35) : baseDef;
         }
@@ -628,6 +629,7 @@ function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: Seeded
     year: world.year,
     season: world.season,
     day: world.day,
+    totalDays: world.totalDays,
     r: target.centerR,
     c: target.centerC,
     attackerClanId: attacker.id,
@@ -749,10 +751,7 @@ export function collapseClan(world: WorldState, fallen: Clan, conqueror: Clan | 
   fallen.absorbedByClanId = conqueror?.id;
 
   const survivors = getClanPeople(world, fallen.id);
-  const refugeTargets = conqueror && conqueror.alive
-    ? [conqueror]
-    : Object.values(world.clans).filter((c) => c.alive && c.id !== fallen.id);
-  const destination = refugeTargets[0];
+  const destination = conqueror && conqueror.alive ? conqueror : refugeHaven(world, fallen);
   for (const p of survivors) {
     if (destination) {
       const destSet = Object.values(world.settlements).find((s) => s.clanId === destination.id);
@@ -769,6 +768,7 @@ export function collapseClan(world: WorldState, fallen: Clan, conqueror: Clan | 
   }
 
   world.armies = world.armies.filter((a) => a.clanId !== fallen.id && a.targetClanId !== fallen.id);
+  abandonClanLand(world, fallen, conqueror?.alive ? conqueror.id : undefined);
   updateTerritory(world);
 
   addEvent(world, {

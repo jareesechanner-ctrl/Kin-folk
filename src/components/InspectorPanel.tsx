@@ -7,7 +7,8 @@ import { canUpgradeWall } from '../sim/buildings';
 import { BUILDINGS, RESOURCE_INFO, TERRAIN_INFO, WALL_TIERS, WEAPON_TIERS } from '../sim/constants';
 import { getDiplomaticLabel, getRelation } from '../sim/diplomacy';
 import { countClanHousing, getClanPeople } from '../sim/people';
-import { SelectionTarget, WorldState } from '../sim/types';
+import { LandDisputePath, SelectionTarget, WorldState } from '../sim/types';
+import { scoreDispute } from '../sim/landDisputes';
 import { ClanEmblem, PersonPortrait } from './ClanEmblem';
 import { ClanReservesBarChart, ClanTrendsChart } from './ClanTrendsChart';
 
@@ -23,6 +24,7 @@ interface InspectorPanelProps {
   onIssueClearLand?: (r: number, c: number) => void;
   onOpenBattleReport?: (reportId: string) => void;
   onOpenPersonProfile?: (personId: string) => void;
+  onResolveDispute?: (disputeId: string, path: LandDisputePath) => void;
   onClose?: () => void;
 }
 
@@ -38,6 +40,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onIssueClearLand,
   onOpenBattleReport,
   onOpenPersonProfile,
+  onResolveDispute,
   onClose,
 }) => {
   const [clanTab, setClanTab] = useState<'overview' | 'economy' | 'relations' | 'people'>('overview');
@@ -146,7 +149,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-semibold text-stone-900">
                       {bld.type === 'wall'
-                        ? WALL_TIERS[(bld.wallTier || 1) as 1 | 2 | 3].name
+                        ? WALL_TIERS[(bld.wallTier || 1) as 1 | 2 | 3 | 4].name
                         : `${bld.wallTier === 2 ? 'Stone ' : ''}${bSpec.label}`}
                     </span>
                     <span className="text-xs font-mono text-stone-500 capitalize">
@@ -155,7 +158,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </div>
                   <p className="text-xs text-stone-600">
                     {bld.type === 'wall'
-                      ? WALL_TIERS[(bld.wallTier || 1) as 1 | 2 | 3].description
+                      ? WALL_TIERS[(bld.wallTier || 1) as 1 | 2 | 3 | 4].description
                       : bSpec.description}
                   </p>
                   {bld.stage !== 'complete' && (
@@ -174,7 +177,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   )}
                   {['wall', 'gatehouse', 'watchtower'].includes(bld.type) && bld.stage === 'complete' && (() => {
                     const upg = canUpgradeWall(world, tile.r, tile.c, false);
-                    const tier = (bld.wallTier || 1) as 1 | 2 | 3;
+                    const tier = (bld.wallTier || 1) as 1 | 2 | 3 | 4;
                     return (
                       <div className="pt-2 border-t border-stone-100 space-y-2">
                         <div className="flex justify-between text-[11px] font-mono tabular-nums text-stone-600">
@@ -550,6 +553,34 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
               {clanTab === 'relations' && (
                 <div className="space-y-2.5">
+                  {(world.landDisputes ?? []).filter((d) => d.status === 'open' && (d.claimantId === clan.id || d.ownerId === clan.id)).map((d) => {
+                    const claimant = world.clans[d.claimantId], owner = world.clans[d.ownerId];
+                    if (!claimant || !owner) return null;
+                    const s = scoreDispute(world, d);
+                    const left = Math.max(0, 30 - (world.totalDays - d.day));
+                    const btn = 'flex-1 px-2 py-1.5 rounded text-[11px] font-semibold border disabled:opacity-40 disabled:cursor-not-allowed';
+                    return (
+                      <div key={d.id} className="p-3 bg-amber-50 border border-amber-300 rounded space-y-2" data-testid="land-dispute">
+                        <div className="text-xs font-bold text-amber-900">Land dispute: {claimant.name} and {owner.name}</div>
+                        <div className="text-[11px] text-stone-700">
+                          {owner.name}&apos;s land stands in the way of {claimant.name}&apos;s {d.aim === 'road' ? 'road toward the Realm Goal' : 'town plan'}.
+                          {' '}{claimant.name} decides in {left} day{left === 1 ? '' : 's'} unless you choose for them.
+                        </div>
+                        <div className="flex gap-1.5">
+                          <button type="button" className={`${btn} bg-white border-emerald-400 text-emerald-800 hover:bg-emerald-50`}
+                            title={`Offer goods for the land (score ${s.negotiate.toFixed(2)})`}
+                            onClick={() => onResolveDispute?.(d.id, 'negotiate')}>Land Pact</button>
+                          <button type="button" className={`${btn} bg-white border-rose-400 text-rose-800 hover:bg-rose-50`}
+                            disabled={s.marriage === null}
+                            title={s.marriage === null ? 'No unmarried adult on both sides' : `Wed the clans and open the border (score ${s.marriage.toFixed(2)})`}
+                            onClick={() => onResolveDispute?.(d.id, 'marriage')}>Blood Pact</button>
+                          <button type="button" className={`${btn} bg-white border-red-500 text-red-800 hover:bg-red-50`}
+                            title={s.war === null ? `The clan would not choose war: ${s.gateReason}. You can still send them.` : `March to take the land (score ${s.war.toFixed(2)})`}
+                            onClick={() => onResolveDispute?.(d.id, 'war')}>Border Siege</button>
+                        </div>
+                      </div>
+                    );
+                  })}
                   {otherClans.length === 0 ? (
                     <div className="text-xs text-stone-500">No other living clans in the world.</div>
                   ) : (

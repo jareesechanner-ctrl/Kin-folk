@@ -1,4 +1,4 @@
-import { foundingStreets, MAX_TOWN_SPACING, MIN_TOWN_SPACING, ringOf } from './cityPlan';
+import { BASE_MAP_FALLBACK_SPACING, foundingStreets, MAX_TOWN_SPACING, MIN_TOWN_SPACING, ringOf } from './cityPlan';
 import { placeBuilding, updateSettlementStages, updateTerritory } from './buildings';
 import { evaluateClanAi } from './clanAi';
 import {
@@ -19,6 +19,8 @@ import { addEvent, assignJobsAndWorkplaces, createPerson, nextId } from './peopl
 import { SeededRNG } from './rng';
 import { pickStorySeedForRng, storySeedById, storyStarterDrafts } from './storySeeds';
 import { openMountainPasses } from './terrainRules';
+import { chooseBlueprint } from './townBlueprints';
+import { BaseMapSpec, baseMapForStory, blueprintCell, isChannel, oreLodes, toGrid } from './baseMaps';
 import {
   Clan,
   ClanDraft,
@@ -94,6 +96,8 @@ export function generateWorldGrid(
 ): { grid: TileData[][]; rng: SeededRNG; story: StorySeedSpec } {
   const rng = new SeededRNG(seed);
   const chosenStory = story ?? pickStorySeedForRng(rng);
+  const baseMap = baseMapForStory(chosenStory.id);
+  if (baseMap) return { grid: generateBaseMapGrid(baseMap, chosenStory, rng, seed), rng, story: chosenStory };
   const grid: TileData[][] = [];
 
   // Smooth value noise grid for organic terrain (zero scattered 1-tile mountains)
@@ -249,6 +253,100 @@ export function generateWorldGrid(
   return { grid, rng, story: chosenStory };
 }
 
+/** Lay a story base map from its 16x16 atlas blueprint onto the world grid. */
+export function generateBaseMapGrid(spec: BaseMapSpec, story: StorySeedSpec, rng: SeededRNG, seed: string): TileData[][] {
+  const grid: TileData[][] = [];
+  for (let r = 0; r < GRID_SIZE; r++) {
+    const row: TileData[] = [];
+    for (let c = 0; c < GRID_SIZE; c++) {
+      const [x, y] = blueprintCell(r, c, GRID_SIZE);
+      const code = spec.gen(x, y);
+      let terrain: TerrainType = 'grassland';
+      if (code === 'F') terrain = 'forest';
+      else if (code === 'M') terrain = 'mountains';
+      else if (code === 'W') terrain = spec.waterAs === 'river' || isChannel(spec, x, y) ? 'river' : 'lake';
+      else if (code === 'R') {
+        // A road across water is a stone ford
+        const wet = [[-1, 0], [1, 0], [0, -1], [0, 1]].filter(([dx, dy]) => spec.gen(x + dx, y + dy) === 'W').length >= 2;
+        terrain = wet ? 'river' : 'grassland';
+      }
+      const info = TERRAIN_INFO[terrain];
+      let resource: ResourceType | null = null;
+      let resourceAmount = 0;
+      if (terrain === 'river' || terrain === 'lake') {
+        resource = rng.chance(0.55) ? 'food' : 'clay';
+        resourceAmount = 75;
+      } else if (rng.chance(0.4) && info.defaultResources.length) {
+        const pool = story.id === 'iron_valley'
+          ? info.defaultResources.filter((res) => res !== 'iron' && res !== 'gold')
+          : info.defaultResources;
+        if (pool.length) {
+          resource = rng.pick(pool);
+          resourceAmount = rng.int(45, 92);
+        }
+      }
+      const tile: TileData = {
+        r, c, terrain, elevation: info.elevation, visualTileId: pickTerrainVisual(terrain, rng),
+        resource, resourceAmount, ownerClanId: null, settlementId: null, building: null, disasterEffect: null,
+      };
+      if (terrain === 'lake') tile.visualTileId = 'm36_highland_var2_larch_pool';
+      if (terrain === 'river') tile.visualTileId = code === 'R' ? 'c07_river_ford_stone' : 'd11_canal_straight';
+      if (code === 'R' && terrain === 'grassland') tile.ancientRoad = spec.roadTier;
+      if (code === 'X') tile.ruin = true;
+      if (code === 'S') tile.snowbound = true;
+      row.push(tile);
+    }
+    grid.push(row);
+  }
+
+  // Each ore lode becomes a towering massif, 3x3 for a great lode like the Iron Basin's Motherlode
+  oreLodes(spec).forEach((lode, i) => {
+    const span: 2 | 3 = lode.length >= 6 ? 3 : 2;
+    const cx = lode.reduce((a, [x]) => a + x, 0) / lode.length;
+    const cy = lode.reduce((a, [, y]) => a + y, 0) / lode.length;
+    const mid = toGrid(cx, cy, GRID_SIZE);
+    const topR = Math.max(1, Math.min(GRID_SIZE - 1 - span, Math.round(mid.r - (span - 1) / 2)));
+    const leftC = Math.max(1, Math.min(GRID_SIZE - 1 - span, Math.round(mid.c - (span - 1) / 2)));
+    stampMountainMassif(grid, topR, leftC, span, `massif_${i + 1}`, story, rng);
+    if (spec.id === 'iron_basin' && span === 3) {
+      // The Motherlode: iron and gold through the whole block
+      for (let r = topR; r < topR + span; r++) {
+        for (let c = leftC; c < leftC + span; c++) {
+          grid[r][c].resource = (r + c) % 3 === 0 ? 'gold' : 'iron';
+          grid[r][c].resourceAmount = 95;
+        }
+      }
+    }
+  });
+
+  for (const t of grid.flat()) {
+    if (t.terrain === 'mountains' && !t.resource) {
+      t.resource = (t.r + t.c) % 2 === 0 ? 'stone' : 'iron';
+      t.resourceAmount = 85;
+    }
+  }
+  let draw = 0;
+  openMountainPasses(grid, (n) => {
+    let h = 2166136261;
+    for (const ch of `${seed}:pass:${draw++}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+    return (h >>> 0) % n;
+  });
+  return grid;
+}
+
+/** The nearest open, buildable tile to a preset start, so a clan never lands on water or rock. */
+function nearestBuildable(world: WorldState, r: number, c: number): { r: number; c: number } | null {
+  let best: { r: number; c: number } | null = null, bestD = Infinity;
+  for (const t of world.grid.flat()) {
+    const info = TERRAIN_INFO[t.terrain];
+    if (!info.buildable || !info.passable || t.ownerClanId || t.building || t.ruin || t.ancientRoad) continue;
+    if (t.r < 2 || t.c < 2 || t.r > world.gridSize - 3 || t.c > world.gridSize - 3) continue;
+    const d = Math.hypot(t.r - r, t.c - c) + (t.terrain === 'grassland' ? 0 : 0.6);
+    if (d < bestD) { bestD = d; best = { r: t.r, c: t.c }; }
+  }
+  return best;
+}
+
 export function randomClanDraft(seedOrRng?: string | SeededRNG): ClanDraft {
   const rng =
     seedOrRng instanceof SeededRNG
@@ -290,7 +388,8 @@ export function randomClanDraft(seedOrRng?: string | SeededRNG): ClanDraft {
 
 export function findBestHomeTile(
   world: WorldState,
-  preferred: TerrainType
+  preferred: TerrainType,
+  minSpacing = MIN_TOWN_SPACING
 ): { r: number; c: number } | null {
   const existing = Object.values(world.settlements);
   let best: { r: number; c: number } | null = null;
@@ -313,7 +412,7 @@ export function findBestHomeTile(
         const d = Math.hypot(s.centerR - r, s.centerC - c);
         if (d < minDist) minDist = d;
       }
-      if (minDist < MIN_TOWN_SPACING) continue;
+      if (minDist < minSpacing) continue;
 
       let score = tile.terrain === preferred ? 20 : 0;
       if (tile.terrain === 'grassland') score += 8;
@@ -425,6 +524,8 @@ export function foundClanAt(
 
   world.clans[clanId] = clan;
   world.settlements[setId] = settlement;
+  // The town's layout template, stamped round the Keep as reserved zones
+  settlement.blueprint = chooseBlueprint(world, clan, r, c, rng);
 
   ensureStarterGroveNear(world, r, c, rng);
 
@@ -436,6 +537,7 @@ export function foundClanAt(
   for (const t of streets) {
     placeBuilding(world, t.r, t.c, 'road', clanId, { instant: true, free: true, roadTier: startRoadTier });
   }
+  updateTerritory(world);
 
   const byDistance = (a: { r: number; c: number }, b: { r: number; c: number }) =>
     Math.hypot(a.r - r, a.c - c) - Math.hypot(b.r - r, b.c - c);
@@ -571,8 +673,14 @@ export function createInitialWorld(
 
   const starterDrafts = storyStarterDrafts(story.id);
   const createdClans: Clan[] = [];
-  for (const draft of starterDrafts) {
-    const spot = findBestHomeTile(world, draft.homeTerrain);
+  const baseMap = baseMapForStory(story.id);
+  if (baseMap) world.baseMap = baseMap.id;
+  for (const [i, draft] of starterDrafts.entries()) {
+    const preset = baseMap?.clans[i];
+    const spot = preset
+      ? nearestBuildable(world, toGrid(preset[0], preset[1], GRID_SIZE).r, toGrid(preset[0], preset[1], GRID_SIZE).c)
+      // A story clan the atlas map has no start for settles on the best open site left
+      : findBestHomeTile(world, draft.homeTerrain) ?? (baseMap ? findBestHomeTile(world, draft.homeTerrain, BASE_MAP_FALLBACK_SPACING) : null);
     if (spot) {
       const created = foundClanAt(world, draft, spot.r, spot.c, rng);
       if (created) createdClans.push(created);

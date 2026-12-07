@@ -5,6 +5,9 @@ import { DAYS_PER_SEASON, MAX_DIVINE_FAVOUR, SEASONS } from './constants';
 import { stepDiplomacySeasonal } from './diplomacy';
 import { stepEcologyDaily, syncEcologyEntities } from './ecology';
 import { considerExpeditions, stepExpeditionsDaily } from './expeditions';
+import { stepTrunkRoad } from './realmGoal';
+import { raiseLandDispute, stepLandDisputesSeasonal } from './landDisputes';
+import { checkUnviable, stepLandSuccession } from './lifecycle';
 import { writeYearlyReflections } from './narration';
 import { stepStoryBeats } from './storyEvents';
 import { triggerEmergentEvents, writeSeasonalChronicle } from './events';
@@ -82,6 +85,15 @@ export function stepDay(world: WorldState): boolean {
   for (const clan of Object.values(world.clans)) {
     if (clan.alive && getClanPeople(world, clan.id).length === 0) {
       collapseClan(world, clan, null);
+    } else if (clan.alive && checkUnviable(world, clan)) {
+      // Too few to carry on: the last folk leave as refugees and the clan's land is abandoned
+      addEvent(world, {
+        category: 'clan',
+        title: `${clan.name} dissolves`,
+        description: `With too few left to work the fields or raise children, the last of ${clan.name} leave their homes as refugees.`,
+        clanId: clan.id,
+      });
+      collapseClan(world, clan, null);
     }
   }
 
@@ -135,6 +147,8 @@ export function stepSeason(world: WorldState, rng: SeededRNG) {
   updateTerritory(world);
   syncEcologyEntities(world, rng);
   stepStoryBeats(world, rng);
+  stepLandSuccession(world);
+  stepLandDisputesSeasonal(world, rng);
   if (world.season === 'Spring') writeYearlyReflections(world);
 
   for (const clan of Object.values(world.clans)) {
@@ -142,6 +156,8 @@ export function stepSeason(world: WorldState, rng: SeededRNG) {
     assignJobsAndWorkplaces(world, clan, rng);
     evaluateClanAi(world, clan, rng);
     considerExpeditions(world, clan, rng);
+    const trunk = stepTrunkRoad(world, clan, rng);
+    if (trunk.kind === 'blocked') raiseLandDispute(world, clan.id, trunk.ownerId, { r: trunk.r, c: trunk.c }, 'road', rng);
 
     // Record population history & annual economic snapshot at year rollover (Spring)
     if (world.season === 'Spring' || clan.popHistory.length === 0) {

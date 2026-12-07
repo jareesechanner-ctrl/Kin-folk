@@ -49,9 +49,9 @@ export function eraProblem(clan: Pick<Clan, 'era'>, type: BuildingType): string 
 }
 
 /** Highest wall tier the clan can raise: palisades, then stone, then the great walls. */
-export function maxWallTier(clan: Pick<Clan, 'era'>): 1 | 2 | 3 {
+export function maxWallTier(clan: Pick<Clan, 'era'>): 1 | 2 | 3 | 4 {
   const era = eraOf(clan);
-  return era >= 3 ? 3 : era >= 2 ? 2 : 1;
+  return era >= 4 ? 4 : era >= 3 ? 3 : era >= 2 ? 2 : 1;
 }
 
 /** Cavalry and siege engines belong to the Kingdom & Siege era. */

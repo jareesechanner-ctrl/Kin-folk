@@ -247,38 +247,3 @@ export async function requestSocialInteraction(
     return fallback;
   }
 }
-
-export async function requestClanReflection(
-  world: WorldState,
-  clan: Clan,
-  useRemoteLlm: boolean
-): Promise<string | null> {
-  const leader = clan.leaderId ? world.people[clan.leaderId] : null;
-  const fallback = `${clan.name} closed Year ${world.year - 1} in ${world.season}, weighing ${clan.culture.values.toLowerCase()} against winter stores (${Math.round(clan.stockpile.food)} food, ${Math.round(clan.stockpile.stone)} stone).`;
-  if (!useRemoteLlm || typeof fetch === 'undefined') return fallback;
-
-  try {
-    const res = await fetch('/api/clan-reflection', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        clanName: clan.name,
-        leaderName: leader?.name ?? clan.name,
-        year: world.year - 1,
-        values: clan.culture.values,
-        thinking: clan.thinking.map((g) => g.goal),
-        stockpile: {
-          food: Math.round(clan.stockpile.food),
-          wood: Math.round(clan.stockpile.wood),
-          stone: Math.round(clan.stockpile.stone),
-          iron: Math.round(clan.stockpile.iron),
-        },
-      }),
-    });
-    if (!res.ok) return fallback;
-    const data = await res.json();
-    return typeof data?.reflection === 'string' && data.reflection.trim() ? data.reflection.trim() : fallback;
-  } catch {
-    return fallback;
-  }
-}

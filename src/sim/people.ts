@@ -14,6 +14,7 @@ import {
 } from './constants';
 import { findGridPath, isDeepWater, NEIGHBOURS, stepAlongGridPath, tileMoveCost } from './pathfinding';
 import { SeededRNG } from './rng';
+import { voiceEvent } from './narration';
 import { applySocialOutcome, deterministicSocialOutcome, pickNotableMeetingPair } from './socialLlm';
 import { collectSmartBroadcasts, ensureUtilityFields, stepUtilityAiPerson } from './utilityAi';
 import {
@@ -46,6 +47,8 @@ export function addEvent(
   if (world.events.length > 140) {
     world.events.length = 140;
   }
+  voiceEvent(world, world.events[0]);
+  return world.events[0];
 }
 
 export function pickTraitsFromClan(clan: Clan, rng: SeededRNG): [PersonalTrait, PersonalTrait] {
@@ -279,7 +282,7 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
       continue;
     }
 
-    if (p.tradeTrip) continue;
+    if (p.tradeTrip || p.expedition) continue;
 
     if (p.age >= 58 && p.job !== 'chief' && rng.chance(0.5)) {
       p.job = 'elder';
@@ -443,7 +446,7 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
     const localWork = workTile && (workTile.clearingTask || p.job === 'builder' || p.job === 'miner');
     const atWork = !workTile || Math.abs(workTile.r - p.pos.r) + Math.abs(workTile.c - p.pos.c) <= (localWork ? 1 : 0);
     const requiresPresence = localWork || p.job === 'trader';
-    if (p.age >= 16 && !isMarching && p.illnessDays <= 0 && (!requiresPresence || atWork)) {
+    if (p.age >= 16 && !isMarching && !p.expedition && p.illnessDays <= 0 && (!requiresPresence || atWork)) {
       const industryMult = 0.8 + (clan.temperament.industry / 100) * 0.5;
       const traitMult = p.traits.includes('Lazy') ? 0.8 : p.traits.includes('Clever') || p.traits.includes('Stoic') ? 1.2 : 1.0;
       const happyMult = 0.8 + (p.happiness / 100) * 0.35;
@@ -763,7 +766,7 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
           dest = candidates[0] ?? null;
         }
       }
-      dest = p.retreatTo ?? p.tradeTrip ?? utilityResult.overrideDest ?? dest;
+      dest = p.retreatTo ?? p.tradeTrip ?? p.expedition ?? utilityResult.overrideDest ?? dest;
       if (dest) {
         p.pos.targetR = dest.r;
         p.pos.targetC = dest.c;
@@ -891,6 +894,19 @@ export function stepPeopleSeasonal(world: WorldState, rng: SeededRNG) {
     // Children are only born while the clan's fields feed more than its people eat
     const surplus = hasFoodSurplus(clan, members.length);
     closeFoodSeason(clan);
+    // Famine: the stores run dry after a season that ate more than it grew (announced once until it lifts)
+    const perHead = clan.stockpile.food / Math.max(1, members.length);
+    if (!clan.inFamine && perHead < 1 && (clan.lastSeasonSurplus ?? 0) < 0) {
+      clan.inFamine = true;
+      const s = Object.values(world.settlements).find((x) => x.clanId === clan.id);
+      addEvent(world, {
+        category: 'clan', title: `Famine grips ${clan.name}`,
+        description: `${clan.name}'s granaries are empty and the last harvest fell short. People go hungry in ${s?.name ?? 'the town'}.`,
+        clanId: clan.id, r: s?.centerR, c: s?.centerC,
+      });
+    } else if (clan.inFamine && perHead >= 6) {
+      clan.inFamine = false;
+    }
     if (surplus && members.length < housingCap + 8 && members.length < 130) {
       const pairedWomen = members.filter(
         (p) => p.gender === 'F' && p.age >= 18 && p.age <= 42 && p.partnerId && world.people[p.partnerId]?.alive

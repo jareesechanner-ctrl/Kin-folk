@@ -370,7 +370,25 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         {clan.reputation >= 0 ? `+${clan.reputation}` : clan.reputation}
                       </span>
                     </div>
+                    {!!clan.relics?.length && (
+                      <div className="flex justify-between gap-3">
+                        <span className="text-stone-500 shrink-0">Relics</span>
+                        <span className="text-right text-stone-700">{clan.relics.join(', ')}</span>
+                      </div>
+                    )}
                   </div>
+
+                  {clan.reflection && (
+                    <div className="rounded-lg border border-stone-200 bg-stone-50 p-2.5 text-xs">
+                      <div className="mb-1 flex items-center justify-between">
+                        <span className="font-semibold text-stone-700">Reflection on Year {clan.reflection.year}</span>
+                        <span className="font-mono text-[10px] uppercase text-stone-500">
+                          {clan.reflection.mood} · {clan.reflection.priority}{clan.reflection.source === 'claude' ? ' · Claude' : ''}
+                        </span>
+                      </div>
+                      <p className="italic leading-snug text-stone-700">{clan.reflection.reflection}</p>
+                    </div>
+                  )}
 
                   {/* Clan Thinking (Top 3 Goals) */}
                   <div className="space-y-2">

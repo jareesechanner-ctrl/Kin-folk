@@ -294,6 +294,8 @@ export interface Person {
   };
   retreatTo?: { r: number; c: number };
   tradeTrip?: { r: number; c: number; partnerClanId: string; originClanId: string };
+  /** On an expedition: where the party is heading now (the site, then home). */
+  expedition?: { id: string; r: number; c: number };
   displacedFromClanId?: string;
   alive: boolean;
   deathInfo?: {
@@ -387,6 +389,12 @@ export interface Clan {
   eraSinceYear?: number;
   /** Year the clan last bought stone at market (once a year at most). */
   lastStoneBuyYear?: number;
+  /** The leader's latest yearly reflection. */
+  reflection?: ClanReflection;
+  /** Relics claimed by the clan's expeditions. */
+  relics?: string[];
+  /** A famine has been announced and has not lifted yet. */
+  inFamine?: boolean;
   yearlyStats: YearlyClanStat[];
   weaponTier: number; // 0..3
   weaponProgress: number; // 0..100
@@ -543,6 +551,41 @@ export interface WorldEvent {
   c?: number;
   clanId?: string;
   personId?: string;
+  /** A line spoken about this event by someone involved (offline template, or an LLM line when enabled). */
+  voiced?: { personId: string; kind: EventSpeechKind; line: string; enriched?: boolean };
+}
+
+export type EventSpeechKind = 'birth' | 'promotion' | 'battle' | 'discovery' | 'famine';
+
+/** A clan leader's yearly reflection: strict shape, whether written offline or by Claude. */
+export interface ClanReflection {
+  year: number;
+  reflection: string;
+  priority: 'food' | 'defence' | 'growth' | 'faith' | 'trade' | 'war' | 'knowledge';
+  mood: 'hopeful' | 'grim' | 'proud' | 'wary';
+  source: 'offline' | 'claude';
+}
+
+export type ExpeditionChoice = 'trade' | 'raid' | 'relic';
+
+export interface RelicSite {
+  id: string;
+  name: string;
+  r: number;
+  c: number;
+  claimedBy?: string;
+}
+
+export interface Expedition {
+  id: string;
+  clanId: string;
+  leaderId: string;
+  memberIds: string[];
+  siteId: string;
+  phase: 'outbound' | 'returning';
+  startedDay: number;
+  choice?: ExpeditionChoice;
+  outcome?: string;
 }
 
 export interface ChronicleEntry {
@@ -681,6 +724,10 @@ export interface WorldState {
   armies: ArmyGroup[];
   creatures?: CreatureEntity[];
   caravans?: CaravanEntity[];
+  expeditions?: Expedition[];
+  relicSites?: RelicSite[];
+  /** Story beats that have already fired (each once per world). */
+  storyBeats?: string[];
   battleReports: BattleReport[];
   events: WorldEvent[];
   chronicle: ChronicleEntry[];

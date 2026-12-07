@@ -4,6 +4,9 @@ import { evaluateClanAi, executeSelfBuild } from './clanAi';
 import { DAYS_PER_SEASON, MAX_DIVINE_FAVOUR, SEASONS } from './constants';
 import { stepDiplomacySeasonal } from './diplomacy';
 import { stepEcologyDaily, syncEcologyEntities } from './ecology';
+import { considerExpeditions, stepExpeditionsDaily } from './expeditions';
+import { writeYearlyReflections } from './narration';
+import { stepStoryBeats } from './storyEvents';
 import { triggerEmergentEvents, writeSeasonalChronicle } from './events';
 import { stepForestRegrowth } from './forest';
 import {
@@ -73,6 +76,7 @@ export function stepDay(world: WorldState): boolean {
   stepPeopleDaily(world, rng);
   stepArmiesDaily(world, rng);
   stepEcologyDaily(world, rng);
+  stepExpeditionsDaily(world, rng);
 
   // Check if any clan lost all members
   for (const clan of Object.values(world.clans)) {
@@ -130,11 +134,14 @@ export function stepSeason(world: WorldState, rng: SeededRNG) {
   updateSettlementStages(world);
   updateTerritory(world);
   syncEcologyEntities(world, rng);
+  stepStoryBeats(world, rng);
+  if (world.season === 'Spring') writeYearlyReflections(world);
 
   for (const clan of Object.values(world.clans)) {
     if (!clan.alive) continue;
     assignJobsAndWorkplaces(world, clan, rng);
     evaluateClanAi(world, clan, rng);
+    considerExpeditions(world, clan, rng);
 
     // Record population history & annual economic snapshot at year rollover (Spring)
     if (world.season === 'Spring' || clan.popHistory.length === 0) {

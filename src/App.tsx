@@ -37,6 +37,7 @@ import {
 } from './sim/creatorPowers';
 import { getClanPeople } from './sim/people';
 import { SeededRNG } from './sim/rng';
+import { requestClaudeReflection, requestEventSpeech } from './sim/llmClient';
 import { ACTIVE_SLOT_KEY, checkRealmUnification, loadWorldFromSlot, stepDay } from './sim/simulation';
 import {
   ClanDraft,
@@ -171,6 +172,36 @@ export default function App() {
     checkRealmUnification(next);
     setWorld(next);
   }, [setWorld]);
+
+  // AI voices (when the toggle is on): rewrite the newest voiced event line with the fast model and each
+  // clan leader's yearly reflection with Claude. One request at a time; failures keep the offline text.
+  const llmBusyRef = useRef(false);
+  const llmTriedRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (!useGeminiChronicle || llmBusyRef.current) return;
+    const w = worldRef.current;
+    const ev = w.events.find((e) => e.voiced && !e.voiced.enriched && !llmTriedRef.current.has(e.id) &&
+      w.totalDays - ((e.year - 1) * 120 + ['Spring', 'Summer', 'Autumn', 'Winter'].indexOf(e.season) * 30 + e.day) < 10);
+    const clan = !ev ? Object.values(w.clans).find((c) => c.alive && c.reflection?.source === 'offline' &&
+      c.reflection.year === w.year - 1 && !llmTriedRef.current.has(`refl:${c.id}:${c.reflection.year}`)) : undefined;
+    if (!ev && !clan) return;
+    llmBusyRef.current = true;
+    const key = ev ? ev.id : `refl:${clan!.id}:${clan!.reflection!.year}`;
+    llmTriedRef.current.add(key);
+    const job = ev
+      ? requestEventSpeech(w, ev).then((line) => line && mutateWorld((nw) => {
+          const e = nw.events.find((x) => x.id === ev.id);
+          if (!e?.voiced) return;
+          e.voiced = { ...e.voiced, line, enriched: true };
+          const p = nw.people[e.voiced.personId];
+          if (p?.speechBubble) p.speechBubble = { ...p.speechBubble, text: line };
+        }))
+      : requestClaudeReflection(w, clan!).then((r) => r && mutateWorld((nw) => {
+          const c = nw.clans[clan!.id];
+          if (c?.reflection?.year === r.year) c.reflection = r;
+        }));
+    job.finally(() => window.setTimeout(() => { llmBusyRef.current = false; }, 2500));
+  }, [world, useGeminiChronicle, mutateWorld]);
 
   const handleTileClick = useCallback(
     (r: number, c: number, clickedPersonId?: string) => {

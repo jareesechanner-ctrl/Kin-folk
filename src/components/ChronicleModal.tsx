@@ -94,7 +94,7 @@ export const ChronicleModal: React.FC<ChronicleModalProps> = ({
                 onChange={(e) => onToggleGemini(e.target.checked)}
                 className="accent-amber-700"
               />
-              <span>Use Gemini for richer chronicle text</span>
+              <span title="Gemini rewrites chronicle entries and spoken lines; Claude writes the yearly leader reflections. Off: everything stays offline.">AI voices (Gemini lines, Claude reflections)</span>
             </label>
             <button
               type="button"

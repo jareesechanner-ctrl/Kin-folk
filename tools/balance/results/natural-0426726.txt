@@ -1,0 +1,53 @@
+red_ford_crowns vale-101: 29 battles, 18 wars, 2/3 alive (7s)
+iron_valley vale-101: 33 battles, 16 wars, 2/3 alive (8s)
+floodplain_saga vale-101: 0 battles, 16 wars, 3/4 alive (9s)
+wolf_timberlands vale-101: 9 battles, 5 wars, 2/3 alive (8s)
+long_winter vale-101: 13 battles, 10 wars, 1/3 alive (8s)
+frontier_pioneers vale-101: 23 battles, 16 wars, 2/3 alive (6s)
+red_ford_crowns vale-202: 18 battles, 11 wars, 1/5 alive (10s)
+iron_valley vale-202: 21 battles, 15 wars, 2/3 alive (7s)
+floodplain_saga vale-202: 0 battles, 10 wars, 3/4 alive (7s)
+wolf_timberlands vale-202: 12 battles, 8 wars, 2/3 alive (11s)
+long_winter vale-202: 10 battles, 9 wars, 1/3 alive (8s)
+frontier_pioneers vale-202: 20 battles, 10 wars, 2/3 alive (16s)
+red_ford_crowns vale-303: 38 battles, 29 wars, 3/3 alive (12s)
+iron_valley vale-303: 20 battles, 12 wars, 2/3 alive (7s)
+floodplain_saga vale-303: 0 battles, 7 wars, 2/3 alive (13s)
+wolf_timberlands vale-303: 19 battles, 11 wars, 2/3 alive (7s)
+long_winter vale-303: 17 battles, 12 wars, 1/3 alive (10s)
+frontier_pioneers vale-303: 2 battles, 3 wars, 2/3 alive (12s)
+Maps
+  red_ford_crowns    vale-101  alive 2/3 (founders 2/3)  realm 75%  eras 2,x,2
+  iron_valley        vale-101  alive 2/3 (founders 2/3)  realm 67%  eras 2,x,2
+  floodplain_saga    vale-101  alive 3/4 (founders 2/3)  realm 56%  eras x,2,2,2
+  wolf_timberlands   vale-101  alive 2/3 (founders 2/3)  realm 83%  eras 2,x,2
+  long_winter        vale-101  alive 1/3 (founders 1/3)  realm 72%  eras 4,x,x
+  frontier_pioneers  vale-101  alive 2/3 (founders 2/3)  realm 80%  eras 2,x,2
+  red_ford_crowns    vale-202  alive 1/5 (founders 1/3)  realm 92%  eras 3,x,x,x,x
+  iron_valley        vale-202  alive 2/3 (founders 2/3)  realm 63%  eras x,2,3
+  floodplain_saga    vale-202  alive 3/4 (founders 2/3)  realm 53%  eras 2,2,x,1
+  wolf_timberlands   vale-202  alive 2/3 (founders 2/3)  realm 83%  eras 2,x,2
+  long_winter        vale-202  alive 1/3 (founders 1/3)  realm 65%  eras x,x,3
+  frontier_pioneers  vale-202  alive 2/3 (founders 2/3)  realm 89%  eras 3,x,3
+  red_ford_crowns    vale-303  alive 3/3 (founders 3/3)  realm 78%  eras 2,2,2
+  iron_valley        vale-303  alive 2/3 (founders 2/3)  realm 75%  eras 3,3,x
+  floodplain_saga    vale-303  alive 2/3 (founders 2/3)  realm 17%  eras x,2,2
+  wolf_timberlands   vale-303  alive 2/3 (founders 2/3)  realm 83%  eras 2,x,2
+  long_winter        vale-303  alive 1/3 (founders 1/3)  realm 72%  eras 2,x,x
+  frontier_pioneers  vale-303  alive 2/3 (founders 2/3)  realm 78%  eras x,2,3
+  clans alive at the end: mean 1.94, min 1   (target mean >= 3, none below 2)
+
+Battles: 284  (attacker won   68%)
+  ratio      n   attWin  target | open (n)     | fortified (n)
+  <0.5       14     0%     10% |    0% (6) |    0% (8)
+  0.5-0.8    20     0%     25% |    0% (11) |    0% (9)
+  0.8-1.25   25    12%     50% |   15% (13) |    8% (12)
+  1.25-2     30    70%     75% |  100% (13) |   47% (17)
+  >2        195    86%     90% |  100% (7) |   86% (188)
+  by type: {"battle":189,"skirmish":95}; sieges with a route: 0
+
+Wars: 218  goals {"humble":190,"subjugate":16,"conquest":12}
+  conquest share    6% (target < 20%)
+  ended by treaty 198, by extinction 14, other 0, still on 6  -> treaty rate   93% of ended wars (target >= 70%)
+  length in days: median 150, max 330
+  oldest war still on: 150 days

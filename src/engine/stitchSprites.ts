@@ -133,7 +133,10 @@ export function stitchRoleFor(
   }
   if (person.age < 16 || person.job === 'child') return { sheet: 'folk', role: 'child' };
   if (person.job === 'chief') return { sheet: 'nobles', role: female ? 'queen' : 'king' };
-  if (person.job === 'priest') return { sheet: 'warband', role: 'wizard' };
+  // Role lock: wizards are only ever the High & Arcane era's wizards; priests, healers and every worker in the
+  // fields, woods, mines and building sites wear villager or women's clothes
+  if (person.job === 'wizard') return { sheet: 'warband', role: 'wizard' };
+  if (person.job === 'priest') return { sheet: 'folk', role: 'elder' };
   if (person.job === 'scholar') return ready('modern') ? { sheet: 'modern', role: 'scholar' } : { sheet: 'folk', role: 'elder' };
   if (person.job === 'elder' || person.age >= 60) return { sheet: 'folk', role: 'elder' };
   if (female) return { sheet: 'nobles', role: 'woman' };
@@ -236,12 +239,13 @@ const COMPLETE_ART: Partial<Record<BuildingType, [string, string]>> = {
   workshop: ['rural', 'watermill'],
   schoolhouse: ['castles', 'schoolhouse'],
   scriptorium: ['castles', 'scriptorium'],
+  alchemist: ['castles', 'alchemist'],
   monument: ['civic', 'obelisk_a'],
 };
 
 /** Building art for a tile. Walls, gatehouses, roads and bridges keep the game's own drawing. */
 export function stitchBuildingArt(
-  type: BuildingType, stage: ConstructionStage, townStage?: SettlementStage,
+  type: BuildingType, stage: ConstructionStage, townStage?: SettlementStage, houseTier?: 1 | 2 | 3,
 ): [string, string] | null {
   if (type === 'wall' || type === 'gatehouse' || type === 'bridge') return null;
   // Roads have no finished art of their own, but are staked out like any other build while under way
@@ -251,10 +255,10 @@ export function stitchBuildingArt(
   if (stage === 'framing') return ['construction', 'framing'];
   if (stage === 'finishing') return ['construction', 'finishing'];
   if (townStage && ready('castles')) {
-    // Housing grows with the town: thatch huts, cottages, timber townhouses, stone manors.
+    // Homes by tier: thatch hut (Settlement), timber townhouse (Town & Craft), stone manor (Kingdom & Siege)
     if (type === 'house') {
-      return townStage === 'Hamlet' ? ['castles', 'thatch_hut'] : townStage === 'Village' ? COMPLETE_ART.house!
-        : townStage === 'Town' ? ['castles', 'townhouse'] : ['castles', 'stone_manor'];
+      const tier = houseTier ?? 2;
+      return tier === 1 ? ['castles', 'thatch_hut'] : tier === 2 ? ['castles', 'townhouse'] : ['castles', 'stone_manor'];
     }
     // The clan seat: longhouse, then a great hall, then a stone castle
     if (type === 'longhouse' && townStage !== 'Hamlet' && townStage !== 'Village') {
@@ -474,60 +478,33 @@ export function drawMountainPeak(
   return drawStitchFrame(ctx, 'peaks', name, ox + 64, oy + 96, fitScale('peaks', name), tileHash(r, c, 32) < 0.5);
 }
 
+export type MassifArt = 'granite_massif' | 'granite_quarry' | 'iron_massif' | 'iron_mine';
+
 /**
- * Towering multi-tile mountain massif drawn once at its bottom-front anchor tile (span = 2 or 3).
- * Physically towers above 128px houses and 154px keeps.
+ * A multi-tile mountain massif from the Multi-Tile Mountains sheet, drawn once at the group's bottom-front tile so
+ * it spans its whole 2x2 or 3x3 block and towers over houses and keeps. A quarry or deep mine built anywhere on the
+ * massif swaps the art for the carved variant. Returns false while the sheet is loading.
  */
 export function drawMountainMassif(
   ctx: CanvasRenderingContext2D,
   span: 2 | 3,
-  tile: Pick<TileData, 'r' | 'c' | 'resource' | 'mountainPass'>,
+  art: MassifArt,
   ox: number,
   oy: number,
-  winter: boolean
+  flip = false,
 ): boolean {
+  if (!ready('massifs') || !frameOf('massifs', art)) return false;
+  // The block's ground centre sits (span - 1) / 2 tiles up both axes from the anchor tile's centre
   const cx = ox + 64;
-  const cy = oy + 96 - (span - 1) * 18;
-  const targetW = span === 3 ? 330 : 238;
+  const cy = oy + 96 - (span - 1) * 32;
+  return drawStitchFrame(ctx, 'massifs', art, cx, cy, (span * TILE_W) / 384, flip);
+}
 
-  if (ready('peaks')) {
-    const mainName = winter ? 'snow_peaks' : tile.resource === 'iron' ? 'iron_ridge' : 'granite_peak';
-    const flankName = winter ? 'snow_peaks' : 'granite_peak';
-    const fMain = frameOf('peaks', mainName);
-    const fFlank = frameOf('peaks', flankName);
-    if (fMain) {
-      const mainScale = targetW / fMain.w;
-      if (fFlank) {
-        const flankScale = mainScale * 0.68;
-        drawStitchFrame(ctx, 'peaks', flankName, cx - targetW * 0.24, cy + 16, flankScale, true);
-        drawStitchFrame(ctx, 'peaks', flankName, cx + targetW * 0.24, cy + 18, flankScale, false);
-      }
-      drawStitchFrame(ctx, 'peaks', mainName, cx, cy, mainScale, tileHash(tile.r, tile.c, 32) < 0.5);
-      return true;
-    }
-  }
-
-  // Crisp fallback towering stone peak polygon when sheets are still loading
-  const h = span === 3 ? 210 : 155;
-  const half = targetW * 0.44;
-  ctx.save();
-  ctx.fillStyle = winter ? '#cbd5e1' : '#57534e';
-  ctx.beginPath();
-  ctx.moveTo(cx, cy - h);
-  ctx.lineTo(cx + half, cy + 28);
-  ctx.lineTo(cx, cy + 56);
-  ctx.lineTo(cx - half, cy + 28);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = winter ? '#f8fafc' : '#78716c';
-  ctx.beginPath();
-  ctx.moveTo(cx, cy - h);
-  ctx.lineTo(cx - half * 0.45, cy - h * 0.35);
-  ctx.lineTo(cx + half * 0.32, cy - h * 0.42);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-  return true;
+/** Which massif art a group shows: carved when it holds a finished quarry or mine, iron when iron is the main vein. */
+export function massifArtFor(carved: 'quarry' | 'mine' | null, ironTiles: number, tiles: number): MassifArt {
+  if (carved === 'mine') return 'iron_mine';
+  if (carved === 'quarry') return 'granite_quarry';
+  return ironTiles * 2 > tiles ? 'iron_massif' : 'granite_massif';
 }
 
 /** A fishing longship moored on a water tile beside a dock, rocking gently. */

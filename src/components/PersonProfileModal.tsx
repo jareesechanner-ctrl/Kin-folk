@@ -230,6 +230,11 @@ export const PersonProfileModal: React.FC<PersonProfileModalProps> = ({
                     ['Health', person.health, 'bg-emerald-600'],
                     ['Happiness', person.happiness, 'bg-amber-500'],
                     ['Hunger', person.hunger, 'bg-red-600'],
+                    ...(person.needs ? [
+                      ['Energy', person.needs.energy, 'bg-sky-600'],
+                      ['Warmth', person.needs.warmth, 'bg-orange-500'],
+                      ['Morale', person.needs.morale, 'bg-violet-600'],
+                    ] : []),
                   ].map(([lbl, val, col]) => (
                     <div key={String(lbl)} className="space-y-1">
                       <div className="flex justify-between text-xs font-mono tabular-nums">
@@ -260,6 +265,29 @@ export const PersonProfileModal: React.FC<PersonProfileModalProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-stone-600 leading-relaxed">{person.moodReason}</p>
+                {person.alive && person.currentAction && (
+                  <div className="text-[11px] text-stone-600">
+                    <span className="font-medium text-stone-500">Doing now: </span>{person.currentAction}
+                  </div>
+                )}
+                {person.speechBubble && person.speechBubble.expiresDay > world.totalDays && (
+                  <div className="text-[11px] italic text-stone-700">“{person.speechBubble.text}”</div>
+                )}
+                {(person.moodlets ?? []).filter((m) => m.expiresDay > world.totalDays).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 text-[11px]">
+                    {(person.moodlets ?? []).filter((m) => m.expiresDay > world.totalDays).map((m) => (
+                      <span
+                        key={m.id}
+                        title={`${m.source} · ${m.expiresDay - world.totalDays} days left`}
+                        className={`px-1.5 py-0.5 rounded border font-medium ${m.delta >= 0
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-red-50 border-red-200 text-red-800'}`}
+                      >
+                        {m.label} {m.delta >= 0 ? '+' : ''}{m.delta}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <div className="pt-2 border-t border-stone-100">
                   <div className="text-[11px] font-medium text-stone-500 mb-1.5">
                     Personal Traits
@@ -281,6 +309,47 @@ export const PersonProfileModal: React.FC<PersonProfileModalProps> = ({
                   </div>
                 </div>
               </div>
+              {/* Bonds (each way) and memories */}
+              {(Object.keys(person.directionalRelations ?? {}).length > 0 || (person.memories ?? []).length > 0) && (
+                <div className="bg-white border border-stone-200 rounded p-4 space-y-3">
+                  {Object.keys(person.directionalRelations ?? {}).length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-medium text-stone-500">Bonds</div>
+                      {Object.entries(person.directionalRelations ?? {})
+                        .sort(([, a], [, b]) => Math.abs(b.friendship) + b.romance + b.rivalry - (Math.abs(a.friendship) + a.romance + a.rivalry))
+                        .slice(0, 6)
+                        .map(([id, rel]) => {
+                          const other = world.people[id];
+                          if (!other) return null;
+                          const back = other.directionalRelations?.[person.id];
+                          return (
+                            <div key={id} className="flex items-center justify-between gap-2 text-[11px]">
+                              <button type="button" onClick={() => onSelectPerson?.(id)} className="font-medium text-amber-800 hover:underline truncate">
+                                {other.name}
+                              </button>
+                              <span className="font-mono tabular-nums text-stone-600 shrink-0" title="Friendship this way / back · romance · rivalry">
+                                {rel.friendship >= 0 ? '+' : ''}{Math.round(rel.friendship)}
+                                {' / '}{back ? `${back.friendship >= 0 ? '+' : ''}${Math.round(back.friendship)}` : '–'}
+                                {rel.romance > 0 ? ` · ♥${Math.round(rel.romance)}` : ''}
+                                {rel.rivalry > 0 ? ` · ⚔${Math.round(rel.rivalry)}` : ''}
+                              </span>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
+                  {(person.memories ?? []).length > 0 && (
+                    <div className="space-y-1 pt-2 border-t border-stone-100">
+                      <div className="text-[11px] font-medium text-stone-500">Memories</div>
+                      {[...(person.memories ?? [])].sort((a, b) => b.importance - a.importance || b.day - a.day).slice(0, 5).map((m) => (
+                        <div key={m.id} className="text-[11px] text-stone-700 leading-snug">
+                          <span className="font-mono text-stone-400">Y{m.year} {m.season.slice(0, 2)} · {m.importance}</span> {m.summary}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Right Column: Family Tree, Key Relationships, Life History */}

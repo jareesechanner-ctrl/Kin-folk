@@ -1,12 +1,13 @@
-import { eraProblem, maxWallTier, updateClanEras } from './eras';
+import { eraOf, eraProblem, maxWallTier, updateClanEras } from './eras';
 import { zoningProblem } from './cityPlan';
 import { extractionSiteProblem } from './terrainRules';
 import { blocksTileEditing, findGridPath, NEIGHBOURS, tileMoveCost } from './pathfinding';
-import { BUILDINGS, ROAD_COSTS, STAGE_ORDER, TERRAIN_INFO, WALL_TIERS } from './constants';
+import { BUILDINGS, HOUSE_TIERS, ROAD_COSTS, ROAD_ERA, STAGE_ORDER, TERRAIN_INFO, WALL_TIERS } from './constants';
 import { addEvent, getSettlementPeople, nextId } from './people';
 import { clearForBuilding } from './forest';
 import {
   BuildingInstance,
+  RoadTier,
   BuildingType,
   Clan,
   Settlement,
@@ -14,9 +15,15 @@ import {
   WorldState,
 } from './types';
 
-export function resolveRoadTierForClan(clan: Clan): 'cobble' | 'dirt' | null {
-  if ((clan.stockpile.stone || 0) >= (ROAD_COSTS.cobble.stone || 4)) return 'cobble';
-  if ((clan.stockpile.wood || 0) >= (ROAD_COSTS.dirt.wood || 1)) return 'dirt';
+function canPay(clan: Clan, cost: Partial<Record<keyof Clan['stockpile'], number>>, spare = 0): boolean {
+  return Object.entries(cost).every(([res, amt]) => (clan.stockpile[res as keyof Clan['stockpile']] || 0) >= (amt || 0) + spare);
+}
+
+/** The best road tier the clan's era and stores allow right now, or null when it cannot afford even a dirt path. */
+export function resolveRoadTierForClan(clan: Clan): RoadTier | null {
+  for (const tier of ['concrete', 'cobble', 'dirt'] as const) {
+    if (eraOf(clan) >= ROAD_ERA[tier] && canPay(clan, ROAD_COSTS[tier])) return tier;
+  }
   return null;
 }
 
@@ -34,7 +41,7 @@ export function canAffordBuilding(clan: Clan, type: BuildingType): boolean {
   return true;
 }
 
-export function spendBuildingCost(clan: Clan, type: BuildingType): 'dirt' | 'cobble' | undefined {
+export function spendBuildingCost(clan: Clan, type: BuildingType): RoadTier | undefined {
   if (type === 'road') {
     const tier = resolveRoadTierForClan(clan) ?? 'dirt';
     const cost = ROAD_COSTS[tier];
@@ -129,18 +136,28 @@ export function placeBuilding(
   c: number,
   type: BuildingType,
   clanId: string,
-  opts?: { instant?: boolean; free?: boolean; roadTier?: 'dirt' | 'cobble' }
+  opts?: { instant?: boolean; free?: boolean; roadTier?: RoadTier }
 ): BuildingInstance | null {
   const tile = world.grid[r]?.[c];
   const clan = world.clans[clanId];
   if (!tile || !clan || !canPlaceBuilding(world, r, c, type, clanId, !!opts?.free).ok) return null;
 
-  let roadTier: 'dirt' | 'cobble' | undefined = opts?.roadTier;
+  let roadTier: RoadTier | undefined = opts?.roadTier;
   if (!opts?.free) {
     if (!canAffordBuilding(clan, type)) return null;
     roadTier = spendBuildingCost(clan, type) ?? roadTier;
   } else if (type === 'road' && !roadTier) {
-    roadTier = (clan.stockpile.stone || 0) >= 12 ? 'cobble' : 'dirt';
+    roadTier = 'dirt';
+  }
+  // A new home goes up at the best tier the clan's era and stores allow
+  let houseTier: 1 | 2 | 3 | undefined;
+  if (type === 'house') {
+    houseTier = 1;
+    if (!opts?.free) {
+      for (const tier of [3, 2] as const) {
+        if (canRaiseHouseTier(clan, tier)) { spendStock(clan, HOUSE_TIERS[tier].upgrade); houseTier = tier; break; }
+      }
+    }
   }
 
   const clanSettlements = Object.values(world.settlements).filter((s) => s.clanId === clanId);
@@ -173,6 +190,7 @@ export function placeBuilding(
     maxHp,
     wallTier: defensive ? 1 : undefined,
     roadTier: type === 'road' ? (roadTier ?? 'dirt') : undefined,
+    houseTier,
     breached: false,
     builtYear: world.year,
     builtSeason: world.season,
@@ -192,18 +210,74 @@ export function placeBuilding(
   return building;
 }
 
+function spendStock(clan: Clan, cost: Partial<Record<keyof Clan['stockpile'], number>>) {
+  for (const [res, amt] of Object.entries(cost)) {
+    const key = res as keyof Clan['stockpile'];
+    clan.stockpile[key] = Math.max(0, (clan.stockpile[key] || 0) - (amt || 0));
+  }
+}
+
+/** Whether the clan's era and stores allow a home of this tier. */
+export function canRaiseHouseTier(clan: Clan, tier: 2 | 3): boolean {
+  if (eraOf(clan) < HOUSE_TIERS[tier].era) return false;
+  return Object.entries(HOUSE_TIERS[tier].upgrade).every(([res, amt]) =>
+    (clan.stockpile[res as keyof Clan['stockpile']] || 0) >= (amt || 0) + 4);
+}
+
+/** Beds in a finished home (homes from before tiers count as townhouses). */
+export function houseBeds(b: Pick<BuildingInstance, 'houseTier'>): number {
+  return HOUSE_TIERS[b.houseTier ?? 2].beds;
+}
+
+/**
+ * Overcrowded clans rebuild their homes: thatch huts become timber townhouses, townhouses become stone manors,
+ * as far as the era and the timber and stone in store allow. Returns how many homes were rebuilt.
+ */
+export function upgradeCrowdedHomes(world: WorldState, clan: Clan, max = 1): number {
+  let done = 0;
+  for (const row of world.grid) for (const t of row) {
+    if (done >= max) return done;
+    const b = t.building;
+    if (!b || b.clanId !== clan.id || b.type !== 'house' || b.stage !== 'complete' || b.breached) continue;
+    const next = ((b.houseTier ?? 2) + 1) as 2 | 3 | 4;
+    if (next > 3 || !canRaiseHouseTier(clan, next as 2 | 3)) continue;
+    spendStock(clan, HOUSE_TIERS[next as 2 | 3].upgrade);
+    b.houseTier = next as 2 | 3;
+    done++;
+    addEvent(world, {
+      category: 'clan',
+      title: `${clan.name} raises a ${HOUSE_TIERS[next as 2 | 3].label.toLowerCase()}`,
+      description: `Crowded homes in ${world.settlements[b.settlementId]?.name ?? 'the town'} were rebuilt as a ${HOUSE_TIERS[next as 2 | 3].label.toLowerCase()} (${HOUSE_TIERS[next as 2 | 3].beds} beds).`,
+      clanId: clan.id,
+      r: b.r,
+      c: b.c,
+    });
+  }
+  return done;
+}
+
+/**
+ * Clans pave their own roads as their era and stores allow: dirt to cobblestone from the Town & Craft era,
+ * cobblestone (or dirt) to concrete in the High era. The town cores go first. Returns how many tiles were paved.
+ */
 export function upgradeDirtRoadsToCobble(world: WorldState, clan: Clan, maxUpgrades = 2): number {
+  const best = resolveRoadTierForClan(clan);
+  if (!best || best === 'dirt') return 0;
+  const rank: Record<RoadTier, number> = { dirt: 0, cobble: 1, concrete: 2 };
+  const towns = Object.values(world.settlements).filter((s) => s.clanId === clan.id);
+  const ringFrom = (r: number, c: number) => Math.min(...towns.map((s) => Math.max(Math.abs(s.centerR - r), Math.abs(s.centerC - c))));
+  const roads = world.grid.flat()
+    .filter((t) => t.building?.clanId === clan.id && t.building.type === 'road' && t.building.stage === 'complete' &&
+      rank[t.building.roadTier ?? 'cobble'] < rank[best])
+    .sort((a, b) => ringFrom(a.r, a.c) - ringFrom(b.r, b.c));
   let upgraded = 0;
-  for (let r = 0; r < world.gridSize && upgraded < maxUpgrades; r++) {
-    for (let c = 0; c < world.gridSize && upgraded < maxUpgrades; c++) {
-      const b = world.grid[r][c].building;
-      if (b && b.clanId === clan.id && b.type === 'road' && b.roadTier === 'dirt' && b.stage === 'complete') {
-        if ((clan.stockpile.stone || 0) < (ROAD_COSTS.cobble.stone || 4)) return upgraded;
-        clan.stockpile.stone -= ROAD_COSTS.cobble.stone || 4;
-        b.roadTier = 'cobble';
-        upgraded++;
-      }
-    }
+  for (const t of roads) {
+    if (upgraded >= maxUpgrades) break;
+    const tier = resolveRoadTierForClan(clan);
+    if (!tier || rank[tier] <= rank[t.building!.roadTier ?? 'cobble']) break;
+    spendStock(clan, ROAD_COSTS[tier]);
+    t.building!.roadTier = tier;
+    upgraded++;
   }
   return upgraded;
 }

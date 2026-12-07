@@ -90,7 +90,8 @@ export function stepUtilityAiPerson(
   p: Person,
   settlement: Settlement | undefined,
   broadcasts: BroadcastNeed[],
-  isMarching: boolean
+  isMarching: boolean,
+  onShift = false,
 ): { overrideDest: { r: number; c: number } | null } {
   ensureUtilityFields(p);
   const needs = p.needs!;
@@ -104,7 +105,7 @@ export function stepUtilityAiPerson(
   // Non-linear decay curves (accelerating at extremes)
   const season = world.season;
   const energyDecay = 6 + (isMarching ? 7 : 3) + Math.pow((100 - needs.energy) / 100, 1.4) * 3;
-  const coldFactor = season === 'Winter' ? 14 : season === 'Autumn' ? 6 : 2;
+  const coldFactor = season === 'Winter' ? 8 : season === 'Autumn' ? 4 : 1;
   const tile = world.grid[Math.round(p.pos.r)]?.[Math.round(p.pos.c)];
   const inShelter = tile?.building && ['house', 'longhouse', 'tavern', 'schoolhouse', 'scriptorium'].includes(tile.building.type);
   const inThatchExposure = settlement?.stage === 'Hamlet' && season === 'Winter';
@@ -118,12 +119,12 @@ export function stepUtilityAiPerson(
     needs.energy = clamp(needs.energy + 18, 0, 100);
     needs.warmth = clamp(needs.warmth + 20, 0, 100);
   }
-  if (tile?.building?.type === 'tavern' || tile?.building?.type === 'temple' || tile?.building?.type === 'schoolhouse' || tile?.building?.type === 'scriptorium') {
-    needs.morale = clamp(needs.morale + 14, 0, 100);
-  }
-
-  // Morale blends happiness + active timed moodlets
+  // Morale follows happiness and active moodlets; an evening at the tavern, temple or school lifts it for days
   const moodletSum = (p.moodlets || []).reduce((acc, m) => acc + m.delta, 0);
+  const lifted = ['tavern', 'temple', 'schoolhouse', 'scriptorium'].includes(tile?.building?.type ?? '');
+  if (lifted && !(p.moodlets || []).some((m) => m.label === 'Good Company')) {
+    addMoodletToPerson(world, p, 'Good Company', 10, 6, `An evening at the ${tile!.building!.type.replace('_', ' ')}`);
+  }
   needs.morale = clamp(p.happiness + moodletSum * 0.5, 0, 100);
 
   // Critical interrupts preempt normal tasks immediately
@@ -137,6 +138,10 @@ export function stepUtilityAiPerson(
   }
   if (isMarching) {
     p.currentAction = 'Marching with Warband';
+    return { overrideDest: null };
+  }
+  if (onShift && needs.warmth > 8) {
+    p.currentAction = `Working (${p.job})`;
     return { overrideDest: null };
   }
   if (p.hunger >= 80) {

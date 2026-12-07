@@ -1,3 +1,5 @@
+import { WORLD_STORY_SEEDS } from '../sim/storySeeds';
+import type { StorySeedId } from '../sim/types';
 import React, { useState } from 'react';
 import { RefreshCw, Save, Trash2, Upload, X } from 'lucide-react';
 import {
@@ -12,7 +14,7 @@ import { WorldState } from '../sim/types';
 interface SaveLoadModalProps {
   world: WorldState;
   onLoadWorld: (w: WorldState) => void;
-  onNewWorld: (seed: string) => void;
+  onNewWorld: (seed: string, story?: StorySeedId) => void;
   onClose: () => void;
 }
 
@@ -27,6 +29,7 @@ export const SaveLoadModal: React.FC<SaveLoadModalProps> = ({
     Number(localStorage.getItem(ACTIVE_SLOT_KEY) || '0')
   );
   const [seedInput, setSeedInput] = useState<string>(world.seed);
+  const [storyPick, setStoryPick] = useState<StorySeedId | ''>('');
   const [confirmNew, setConfirmNew] = useState(false);
 
   const refresh = () => setSlots(listSaveSlots());
@@ -154,6 +157,26 @@ export const SaveLoadModal: React.FC<SaveLoadModalProps> = ({
               </button>
             </div>
 
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-stone-600">World story</span>
+              <select
+                value={storyPick}
+                onChange={(e) => setStoryPick(e.target.value as StorySeedId | '')}
+                aria-label="World story seed"
+                className="w-full px-2 py-1.5 text-xs bg-white border border-stone-300 rounded text-stone-900"
+              >
+                <option value="">Roll one from the seed</option>
+                {WORLD_STORY_SEEDS.map((s) => (
+                  <option key={s.id} value={s.id}>{s.title}</option>
+                ))}
+              </select>
+              {storyPick && (
+                <span className="block text-[11px] text-stone-500 leading-snug">
+                  {WORLD_STORY_SEEDS.find((s) => s.id === storyPick)?.summary}
+                </span>
+              )}
+            </label>
+
             {!confirmNew ? (
               <button
                 type="button"
@@ -180,7 +203,7 @@ export const SaveLoadModal: React.FC<SaveLoadModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      onNewWorld(seedInput.trim() || 'eldervale-77');
+                      onNewWorld(seedInput.trim() || 'eldervale-77', storyPick || undefined);
                       onClose();
                     }}
                     className="px-3 py-1 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded"

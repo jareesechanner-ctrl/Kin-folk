@@ -360,6 +360,10 @@ export function getBattleForces(world: WorldState, army: ArmyGroup) {
       }
     }
   }
+  // Wizards of the High & Arcane era hold the town with spells
+  for (const p of defenders) {
+    if (p.job === 'wizard') wallDefense += 16;
+  }
 
   const targetTile = world.grid[target.centerR]?.[target.centerC];
   const terrainDef = targetTile ? TERRAIN_INFO[targetTile.terrain].defenseBonus : 0;

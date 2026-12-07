@@ -17,13 +17,15 @@ import {
   drawStitchRider,
   drawForestStage,
   drawStitchDefence,
-  drawRoadDecal,
   drawStitchSiege,
   drawStitchAnim,
   drawRoadFlankTrees,
   drawStitchProp,
   drawStitchTile,
   drawMountainMassif,
+  drawStitchFrame,
+  drawMountainPeak,
+  massifArtFor,
   isStitchReady,
   loadStitchSprites,
   stitchBuildingArt,
@@ -38,6 +40,8 @@ import {
   stitchTerrainProp,
 } from '../engine/stitchSprites';
 import { formationSlots } from '../engine/formations';
+import { drawProceduralRoad, roadMask } from '../engine/roads';
+import { isPastureFarm } from '../sim/ecology';
 import { canFieldSiegeEngines } from '../sim/eras';
 import { BUILDINGS, MIN_TICK_MS, RESOURCE_INFO, TIME_SPEEDS, WALL_TIERS, TERRAIN_INFO } from '../sim/constants';
 import { getRelation } from '../sim/diplomacy';
@@ -1229,6 +1233,20 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
         caravansByTile.set(key, arr);
       }
 
+      // Mountain massifs: size, main vein and whether a finished quarry or mine has carved them
+      const massifs = new Map<string, { span: 2 | 3; carved: 'quarry' | 'mine' | null; iron: number; tiles: number }>();
+      for (const row of w.grid) for (const t of row) {
+        if (!t.massifGroupId || t.terrain !== 'mountains') continue;
+        const g = massifs.get(t.massifGroupId) ?? { span: t.massifSpan ?? 2, carved: null, iron: 0, tiles: 0 };
+        g.tiles++;
+        if (t.resource === 'iron') g.iron++;
+        const b = t.building;
+        if (b && b.stage === 'complete' && !b.breached && (b.type === 'mine' || b.type === 'quarry')) {
+          g.carved = g.carved === 'mine' ? 'mine' : b.type;
+        }
+        massifs.set(t.massifGroupId, g);
+      }
+
       // 1. Painter-sorted isometric tiles (terrain + buildings + palisades + bridges + massifs + ecology)
       for (let depth = 0; depth <= ROWS + COLS - 2; depth++) {
         for (let r = 0; r < ROWS; r++) {
@@ -1265,10 +1283,15 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
           } else if (terrain === 'mountains') {
             drawGround(ox, oy, r, c, 'mountains', w.season);
             const ore = ['stone', 'iron', 'gold'].includes(tile.resource ?? '');
-            // Render monumental 2x2 or 3x3 mountain massif once at its bottom-front anchor tile
-            if (tile.massifOrigin || (!tile.massifGroupId && !tile.building)) {
-              drawMountainMassif(ctx, tile.massifSpan ?? 2, tile, ox, oy, w.season === 'Winter');
-            } else if (ore && !tile.building) {
+            // A 2x2 or 3x3 massif is drawn once, at its bottom-front tile, over the whole block
+            const group = tile.massifGroupId ? massifs.get(tile.massifGroupId) : undefined;
+            if (group) {
+              if (tile.massifOrigin) {
+                drawMountainMassif(ctx, group.span, massifArtFor(group.carved, group.iron, group.tiles), ox, oy,
+                  (r + c) % 2 === 1 && !group.carved);
+              }
+            } else if (!tile.building && !drawMountainPeak(ctx, tile, ox, oy, w.season === 'Winter') && ore) {
+              // Older worlds without massifs keep their single peaks
               drawMountainRocks(ctx, r, c, ox, oy, true);
             }
           } else if (!stamped && terrain === 'forest') {
@@ -1409,14 +1432,19 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               if (aIm && aIm.complete) bImg = aIm;
             }
 
-            const stitchArt = b.breached ? stitchRuinArt(b.type, r, c) : stitchBuildingArt(b.type, b.stage, w.settlements[b.settlementId]?.stage);
-            const roadLinks = () => ([[-1, 0, 'dr-1'], [1, 0, 'dr+1'], [0, -1, 'dc-1'], [0, 1, 'dc+1']] as const)
-              .filter(([dr, dc]) => ['road', 'bridge', 'gatehouse'].includes(w.grid[r + dr]?.[c + dc]?.building?.type ?? ''))
-              .map(([, , k]) => k as string);
-            if (b.type === 'wall' || b.type === 'gatehouse') {
+            const pasture = b.type === 'farm' && b.stage === 'complete' && !b.breached && isPastureFarm(r, c);
+            const stitchArt: [string, string] | null = pasture ? ['livestock', 'pasture']
+              : b.breached ? stitchRuinArt(b.type, r, c) : stitchBuildingArt(b.type, b.stage, w.settlements[b.settlementId]?.stage, b.houseTier);
+            const carvedIntoMassif = !!tile.massifGroupId && (b.type === 'quarry' || b.type === 'mine') &&
+              b.stage === 'complete' && !b.breached;
+            if (carvedIntoMassif) {
+              // The massif itself shows the carved quarry or mine face
+            } else if (b.type === 'wall' || b.type === 'gatehouse') {
               drawDefence(b, ox, oy);
-            } else if (b.type === 'road' && b.stage === 'complete' && !b.breached && drawRoadDecal(ctx, roadLinks(), ox, oy, b.roadTier || 'cobble')) {
-              // Dirt or cobble road decal from the roads sheet, turned to join its neighbours
+            } else if (b.type === 'road' && !b.breached) {
+              // Flush procedural ribbon (dirt, cobble or concrete) joined to neighbouring roads, bridges and gates
+              const mask = roadMask((dr, dc) => ['road', 'bridge', 'gatehouse'].includes(w.grid[r + dr]?.[c + dc]?.building?.type ?? ''));
+              drawProceduralRoad(ctx, mask, b.roadTier ?? 'cobble', ox, oy, r, c, b.stage === 'complete' ? 1 : 0.45);
             } else if (stitchArt && !isRiverBridge && drawStitchTile(ctx, stitchArt, ox, oy)) {
               // Stitch building or construction-stage art drawn
               if (bClan && b.type === 'longhouse' && b.stage === 'complete') {
@@ -1563,21 +1591,6 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
               ctx.fillRect(ox + 40, oy + 40, Math.round((48 * b.progress) / 100), 6);
             }
           }
-          // Farmstead split-rail pasture fence posts so livestock visibly graze inside enclosures
-          if (tile.building?.type === 'farm' && tile.building.stage === 'complete') {
-            ctx.save();
-            ctx.strokeStyle = 'rgba(120, 72, 32, 0.72)';
-            ctx.lineWidth = 1.6;
-            ctx.beginPath();
-            ctx.moveTo(ox + 64, oy + 70);
-            ctx.lineTo(ox + 114, oy + 96);
-            ctx.lineTo(ox + 64, oy + 122);
-            ctx.lineTo(ox + 14, oy + 96);
-            ctx.closePath();
-            ctx.stroke();
-            ctx.restore();
-          }
-
           // Roads cut through forest keep one or two edge trees standing beside them
           if (roadInForest) drawRoadFlankTrees(ctx, tile, ox, oy);
 
@@ -1598,21 +1611,15 @@ export const WorldCanvas: React.FC<WorldCanvasProps> = ({
             const sx = ORIGIN_X + (cr.c - cr.r) * HALF_W + 64;
             const sy = ORIGIN_Y + (cr.r + cr.c) * QUARTER_W + 96;
             if (cr.kind === 'dragon') {
+              // Wyrm from the Mythic Beasts sheet, gliding high above its shadow
+              const lift = 46 + Math.sin(elapsed * 1.6) * 5;
               ctx.save();
-              const flap = Math.sin(elapsed * 5) * 6;
-              ctx.fillStyle = 'rgba(0,0,0,0.28)';
+              ctx.fillStyle = 'rgba(0,0,0,0.22)';
               ctx.beginPath();
-              ctx.ellipse(sx, sy + 16, 16, 6, 0, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.fillStyle = '#991b1b';
-              ctx.beginPath();
-              ctx.moveTo(sx - 18, sy - 42 + flap);
-              ctx.lineTo(sx, sy - 50);
-              ctx.lineTo(sx + 18, sy - 42 + flap);
-              ctx.lineTo(sx, sy - 32);
-              ctx.closePath();
+              ctx.ellipse(sx, sy + 14, 22, 7, 0, 0, Math.PI * 2);
               ctx.fill();
               ctx.restore();
+              drawStitchFrame(ctx, 'mythic', 'dragon', sx, sy - lift, 0.55, cr.facing < 0);
             } else {
               const moving = Math.hypot(cr.targetR - cr.r, cr.targetC - cr.c) > 0.05;
               drawAmbient(ctx, cr.kind, sx, sy + 4, elapsed, moving, cr.facing < 0);

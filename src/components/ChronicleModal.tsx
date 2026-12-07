@@ -3,6 +3,7 @@ import { BookOpen, Sparkles, X } from 'lucide-react';
 import { getClanPeople } from '../sim/people';
 import { ChronicleEntry, WorldState } from '../sim/types';
 import { ClanEmblem } from './ClanEmblem';
+import { StoryBanner } from './StoryBanner';
 
 interface ChronicleModalProps {
   world: WorldState;
@@ -103,6 +104,10 @@ export const ChronicleModal: React.FC<ChronicleModalProps> = ({
               <X className="w-4 h-4" />
             </button>
           </div>
+        </div>
+
+        <div className="px-6 pt-3 bg-[#faf8f5]">
+          <StoryBanner world={world} />
         </div>
 
         {/* Sub-navigation */}

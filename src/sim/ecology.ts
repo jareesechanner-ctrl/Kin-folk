@@ -50,6 +50,11 @@ function findNearestFarmKey(world: WorldState, r: number, c: number): TileData |
   return null;
 }
 
+/** Half the farms are fenced livestock pastures (the rest grow grain); sheep and cows only ever live in these. */
+export function isPastureFarm(r: number, c: number): boolean {
+  return (r * 7 + c * 3) % 2 === 0;
+}
+
 export function syncEcologyEntities(world: WorldState, rng: SeededRNG) {
   if (!world.creatures) world.creatures = [];
   if (!world.caravans) world.caravans = [];
@@ -81,7 +86,7 @@ export function syncEcologyEntities(world: WorldState, rng: SeededRNG) {
   for (let r = 0; r < world.gridSize; r++) {
     for (let c = 0; c < world.gridSize; c++) {
       const tile = world.grid[r][c];
-      if (tile.building?.type !== 'farm' || tile.building.stage !== 'complete') continue;
+      if (tile.building?.type !== 'farm' || tile.building.stage !== 'complete' || !isPastureFarm(r, c)) continue;
       const key = `${r},${c}`;
       const existing = existingFarmCounts.get(key) || 0;
       const targetCount = 2;
@@ -534,7 +539,7 @@ function stepCaravansDaily(world: WorldState) {
     const tile = world.grid[nextWp.r]?.[nextWp.c];
     const onRoad = tile?.building?.type === 'road' && tile.building.stage === 'complete';
     const onWater = tile && isDeepWater(tile);
-    const speed = c.kind === 'longship' && onWater ? 1.15 : onRoad ? (tile.building?.roadTier === 'cobble' ? 1.1 : 0.85) : 0.65;
+    const speed = c.kind === 'longship' && onWater ? 1.15 : onRoad ? ({ dirt: 0.85, cobble: 1.05, concrete: 1.25 } as const)[tile.building?.roadTier ?? 'cobble'] : 0.65;
     c.progress = (c.progress ?? 0) + speed;
     if (c.progress >= 1) {
       c.progress -= 1;

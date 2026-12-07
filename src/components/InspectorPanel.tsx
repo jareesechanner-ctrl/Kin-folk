@@ -1,4 +1,5 @@
-import { ERA_NAMES, eraOf } from '../sim/eras';
+import { ERA_NAMES, eraOf, nextEraProblem } from '../sim/eras';
+import { StoryBanner } from './StoryBanner';
 import { tileMoveCost } from '../sim/pathfinding';
 import React, { useState } from 'react';
 import { Axe, Eye, EyeOff, Heart, Shield, Sparkles, Swords, X } from 'lucide-react';
@@ -326,6 +327,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 const wTier = WEAPON_TIERS[clan.weaponTier || 0] || WEAPON_TIERS[0];
                 return (
                 <div className="space-y-4">
+                  <StoryBanner world={world} compact />
                   {/* Leader + Housing */}
                   <div className="p-3 bg-white border border-stone-200 rounded space-y-2 text-xs">
                     <div className="flex justify-between">
@@ -346,6 +348,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       <span className="text-stone-500">Era</span>
                       <span className="font-semibold text-stone-800">{eraOf(clan)} · {ERA_NAMES[eraOf(clan)]}</span>
                     </div>
+                    {eraOf(clan) < 4 && (
+                      <div className="flex justify-between gap-3">
+                        <span className="text-stone-500 shrink-0">Next era</span>
+                        <span className="text-right text-stone-700">{nextEraProblem(world, clan) ?? 'Ready at the next season'}</span>
+                      </div>
+                    )}
                     <div className="flex justify-between font-mono tabular-nums">
                       <span className="text-stone-500 font-sans">Population / Beds</span>
                       <span className="text-stone-900">

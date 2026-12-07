@@ -1,3 +1,4 @@
+import { ROAD_MOVE_COST } from './constants';
 import { isMountainPass, MOUNTAIN_PASS_COST } from './terrainRules';
 import { TileData, WorldState } from './types';
 
@@ -67,8 +68,8 @@ function baseMoveCost(world: WorldState, r: number, c: number, opts: PathOptions
   if (isDeepWater(tile)) return opts.boat ? 2 : Infinity;
   if (tile.terrain === 'river') return 3;
   if (b?.type === 'road') {
-    if (b.roadTier === 'dirt') return world.season === 'Winter' ? 1.2 : 0.75;
-    return world.season === 'Winter' ? 0.65 : 0.5;
+    const cost = ROAD_MOVE_COST[b.roadTier ?? 'cobble'];
+    return world.season === 'Winter' ? cost.winter : cost.normal;
   }
   if (b?.type === 'farm') return 1;
   if (tile.terrain === 'forest') return opts.mounted ? 3 : 2;

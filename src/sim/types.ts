@@ -99,11 +99,15 @@ export type BuildingType =
   | 'workshop'
   | 'schoolhouse'
   | 'scriptorium'
+  | 'alchemist'
   | 'monument';
 
 export type SettlementStage = 'Hamlet' | 'Village' | 'Town' | 'City';
 
 export type ConstructionStage = 'foundation' | 'framing' | 'finishing' | 'complete';
+
+/** Dirt path (Era 1), cobblestone (Era 2-3), concrete and asphalt (Era 4). */
+export type RoadTier = 'dirt' | 'cobble' | 'concrete';
 
 export interface BuildingInstance {
   id: string;
@@ -117,7 +121,9 @@ export interface BuildingInstance {
   hp: number;
   maxHp: number;
   wallTier?: 1 | 2 | 3; // 1 = Timber Palisade, 2 = Stone Wall, 3 = Gatehouse Keep
-  roadTier?: 'dirt' | 'cobble';
+  roadTier?: RoadTier;
+  /** Homes: 1 thatch hut, 2 timber townhouse, 3 stone manor. */
+  houseTier?: 1 | 2 | 3;
   breached?: boolean;
   builtYear: number;
   builtSeason: Season;
@@ -171,6 +177,7 @@ export type PersonJob =
   | 'priest'
   | 'crafter'
   | 'scholar'
+  | 'wizard'
   | 'chief'
   | 'elder';
 
@@ -373,6 +380,8 @@ export interface Clan {
   lastSeasonSurplus?: number;
   /** Era of civilisation earned so far (1-4); see eras.ts. */
   era?: 1 | 2 | 3 | 4;
+  /** Year the clan entered its current era. */
+  eraSinceYear?: number;
   yearlyStats: YearlyClanStat[];
   weaponTier: number; // 0..3
   weaponProgress: number; // 0..100
@@ -416,6 +425,8 @@ export interface DiplomaticRelation {
   reasons: OpinionReason[];
   treaties: Treaty[];
   lastActionYear: number;
+  /** Year the current war began. */
+  warSince?: number;
 }
 
 export type ArmyUnitType =

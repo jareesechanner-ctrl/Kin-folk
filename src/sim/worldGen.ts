@@ -428,12 +428,8 @@ export function foundClanAt(
 
   ensureStarterGroveNear(world, r, c, rng);
 
-  // Biome-adapted starting roads: dirt paths if stone is scarce, cobble if rich in stone
-  const hasNearbyMountain = world.grid.flat().some(
-    (t) => t.terrain === 'mountains' && Math.hypot(t.r - r, t.c - c) <= 7
-  );
-  const startRoadTier: 'dirt' | 'cobble' =
-    lowStoneStart || (!hasNearbyMountain && clan.stockpile.stone < 24) ? 'dirt' : 'cobble';
+  // Every clan starts in the Settlement era, so its first streets are packed dirt paths
+  const startRoadTier = 'dirt' as const;
 
   placeBuilding(world, r, c, 'longhouse', clanId, { instant: true, free: true });
   const streets = foundingStreets(world, settlement);

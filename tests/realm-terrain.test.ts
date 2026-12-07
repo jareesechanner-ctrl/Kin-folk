@@ -45,7 +45,7 @@ test('A* uses cheaper roads and never shortcuts through mountains', () => {
 
   const pos = { r: 1, c: 0 };
   const cache = {};
-  stepAlongGridPath(world, pos, 1, 6, 0.6, cache);
+  stepAlongGridPath(world, pos, 1, 6, 0.7, cache);
   assert.deepEqual(pos, { r: 1, c: 1 });
   for (let c = 0; c < 7; c++) world.grid[2][c].terrain = 'mountains';
   const wall = build(world, 1, 2, 'wall', 'a');

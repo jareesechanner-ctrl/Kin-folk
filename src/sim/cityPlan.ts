@@ -40,7 +40,7 @@ export function onAvenue(s: Pick<Settlement, 'centerR' | 'centerC'>, r: number, 
 const CORE_TYPES: BuildingType[] = ['longhouse', 'road', 'temple', 'monument'];
 const INNER_TYPES: BuildingType[] = [
   'house', 'workshop', 'market', 'smithy', 'tavern', 'healer_hut', 'granary', 'barracks',
-  'schoolhouse', 'scriptorium', 'road', 'temple',
+  'schoolhouse', 'scriptorium', 'alchemist', 'road', 'temple',
 ];
 const WALL_TYPES: BuildingType[] = ['wall', 'gatehouse', 'watchtower', 'road', 'bridge'];
 const OUTER_TYPES: BuildingType[] = [
@@ -82,6 +82,8 @@ export function zoningProblem(world: WorldState, r: number, c: number, type: Bui
   if (type === 'docks') return ring === 0 ? 'Docks go on the water’s edge, not the town centre' : null;
   if (type === 'bridge') return null;
   if (type === 'longhouse') return ring === 0 ? null : 'The clan seat stands on the town centre';
+  // Quarries and mines are cut wherever the rock is: a massif close to town is worked where it stands
+  if ((type === 'quarry' || type === 'mine') && ring > 0) return null;
 
   const allowed = district === 'core' ? CORE_TYPES : district === 'inner' ? INNER_TYPES
     : district === 'wall' ? WALL_TYPES : OUTER_TYPES;

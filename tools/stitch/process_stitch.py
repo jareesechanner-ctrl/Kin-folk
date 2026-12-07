@@ -115,6 +115,26 @@ SHEETS = [
     # Mountain peaks: granite peak, snow-capped twin peaks, iron-vein ridge, walkable pass. One tile wide.
     dict(src='mountain_peaks_ridges_chroma_key', id='peaks', kind='prop', key='magenta', cols=2, rows=2,
          names=['granite_peak', 'snow_peaks', 'iron_ridge', 'pass'], footprint=True, width=128),
+    # Multi-tile mountain massifs (one sprite spans a 2x2 or 3x3 block) and the same mountains carved by a quarry
+    # or a deep mine. Stored three tiles wide; 2x2 massifs are drawn smaller.
+    dict(src='multi_tile_mountains_integrated_quarry_mine_variants_chroma_key', id='massifs', kind='prop', key='magenta',
+         cols=2, rows=2, names=['granite_massif', 'granite_quarry', 'iron_massif', 'iron_mine'], footprint=True, width=384),
+    # Mythic beasts and companions: dragon, dire wolf, owl on a perch, gryphon (single poses, stored at 2x)
+    dict(src='mythic_beasts_companions_chroma_key', id='mythic', kind='unit', key='green', cols=2, rows=2,
+         height=150, names=['dragon', 'direwolf', 'owl', 'gryphon']),
+    # Era 4 works: steel mill, clocktower town hall, observatory / train station, conservatory, dam /
+    # factory, hospital, crane shipyard
+    dict(src='advanced_modern_era_buildings_chroma_key', id='modernb', kind='iso', key='green', cols=3, rows=3,
+         names=['steel_mill', 'town_hall', 'observatory', 'train_station', 'conservatory', 'dam',
+                'factory', 'hospital', 'shipyard']),
+    # Era 4 brick apartment block (the road pieces on this sheet are not used: roads are drawn procedurally)
+    dict(src='era_4_dwelling_grassless_concrete_roads_chroma_key', id='dwelling', kind='prop', key='magenta',
+         boxes={'apartment': (80, 34, 416, 474)}, footprint=True, width=118),
+    # Siege ladders (leaning right / left) and the clan war standard and royal banner (white cloth takes the clan colour)
+    dict(src='siege_ladders_clan_war_banners_grassless_chroma_key', id='standards', kind='prop', key='magenta',
+         boxes={'ladder_r': (100, 18, 412, 492), 'ladder_l': (612, 18, 924, 492),
+                'standard': (196, 540, 318, 1000), 'royal': (660, 530, 880, 1000)},
+         widths={'ladder_r': 60, 'ladder_l': 60, 'standard': 22, 'royal': 40}),
     # Straight grassless stone walls (2x1 on the sheet, drawn one tile wide). 'r' runs lower-left to upper-right.
     dict(src='straight_stone_walls_2x1_grassless_chroma_key', id='swalls', kind='prop', key='magenta',
          boxes={'stone_r': (70, 165, 466, 496), 'stone_c': (550, 165, 946, 496)}, footprint=True, width=128, neutral=True),

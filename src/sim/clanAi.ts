@@ -8,9 +8,11 @@ import {
   issueClearLandTask,
   placeBuilding,
   updateTerritory,
+  upgradeCrowdedHomes,
   upgradeDirtRoadsToCobble,
   upgradeWall,
 } from './buildings';
+import { nextEraProblem, eraOf } from './eras';
 import { BUILDINGS, SETTLEMENT_NAMES, STAGE_ORDER, TERRAIN_INFO } from './constants';
 import { declareWar, distanceBetweenClans, getRelation } from './diplomacy';
 import { dispatchTradeCaravan } from './ecology';
@@ -315,9 +317,7 @@ export function evaluateClanAi(world: WorldState, clan: Clan, rng: SeededRNG) {
   // Execute actions!
   if (clan.selfBuild) {
     executeSelfBuild(world, clan, capital, rng);
-    if (clan.stockpile.stone >= 12) {
-      upgradeDirtRoadsToCobble(world, clan, 2);
-    }
+    upgradeDirtRoadsToCobble(world, clan, 2);
   }
 
   // Dispatch real trade caravans when a friendly/neutral partner exists and clan has surplus goods
@@ -356,10 +356,12 @@ export function evaluateClanAi(world: WorldState, clan: Clan, rng: SeededRNG) {
     return rel.state === 'war' || rel.state === 'blood_feud';
   });
 
-  if (atWarWith.length > 0 && pop >= 8 && rng.chance(0.55)) {
+  // Clans do not march out once war has thinned their fighting-age adults below ten; they hold the walls instead
+  const fighters = getClanPeople(world, clan.id).filter((p) => p.age >= 16 && p.age <= 55).length;
+  if (atWarWith.length > 0 && fighters >= 10 && rng.chance(0.55)) {
     const target = rng.pick(atWarWith);
     launchArmy(world, clan, target, 'battle', rng);
-  } else if (t.aggression >= 68 && foodPerCap < 4 && pop >= 9 && rng.chance(0.28)) {
+  } else if (t.aggression >= 68 && foodPerCap < 4 && fighters >= 10 && rng.chance(0.28)) {
     // Hungry aggressive raid
     const targets = Object.values(world.clans).filter((other) => other.alive && other.id !== clan.id);
     if (targets.length > 0) {
@@ -456,9 +458,48 @@ export function executeSelfBuild(
     }
   }
 
+  // Overcrowding (85% of beds taken) rebuilds huts as townhouses and townhouses as manors, which is what
+  // drives the clan's demand for timber and stone
+  if (pop >= housing * 0.85) upgradeCrowdedHomes(world, clan, 1);
+
+  // Work toward the next era: whatever milestone is missing goes to the front of the build queue
+  const milestone = nextEraProblem(world, clan) ?? '';
   const desiredQueue: BuildingType[] = [];
+  // A clan with no rock of its own buys cut stone through its market, carted in from distant quarries
+  if (/stone walls|schoolhouse|scriptorium/.test(milestone) && clan.stockpile.stone < 24 && counts.market &&
+      clan.stockpile.gold >= 40) {
+    const load = Math.min(24, Math.floor((clan.stockpile.gold - 20) / 2));
+    clan.stockpile.gold -= load * 2;
+    clan.stockpile.stone += load;
+    const seat = capital;
+    addEvent(world, {
+      category: 'clan',
+      title: `${clan.name} buys stone`,
+      description: `Ox wagons bring ${load} cut stone to ${seat.name}'s market, paid for with ${load * 2} gold.`,
+      clanId: clan.id, r: seat.centerR, c: seat.centerC,
+    });
+  }
+  // No quarry and no stone: a market is the way to get it
+  if (/stone walls|schoolhouse|scriptorium/.test(milestone) && clan.stockpile.stone < 18 && !counts.quarry &&
+      !counts.market) desiredQueue.push('quarry', 'market');
+  if (/stone walls/.test(milestone)) {
+    const wallTiles = world.grid.flat().filter((tl) => tl.building?.clanId === clan.id &&
+      (tl.building.type === 'wall' || tl.building.type === 'gatehouse') && tl.building.stage === 'complete');
+    const target = wallTiles.find((tl) => canUpgradeWall(world, tl.r, tl.c, false).ok);
+    if (target) {
+      upgradeWall(world, target.r, target.c, false);
+      return;
+    }
+    if (!wallTiles.length) desiredQueue.push('gatehouse', 'wall');
+  }
+  if (/schoolhouse/.test(milestone)) desiredQueue.push('schoolhouse');
+  if (/scriptorium/.test(milestone)) desiredQueue.push('scriptorium');
+  if (/iron/.test(milestone)) desiredQueue.push('mine');
+  if (/lumber camp or quarry/.test(milestone)) desiredQueue.push('lumber_camp', 'quarry');
+
   if (!counts.longhouse) desiredQueue.push('longhouse');
-  if (pop >= housing - 2) desiredQueue.push('house');
+  if (pop >= Math.min(housing - 2, housing * 0.85)) desiredQueue.push('house');
+  if (eraOf(clan) >= 4 && !counts.alchemist) desiredQueue.push('alchemist');
   if ((counts.farm || 0) < Math.ceil(pop / 5) + 1) desiredQueue.push('farm');
   if (!counts.docks && clan.culture.wayOfLife === 'Seafarers') desiredQueue.push('docks');
   if ((counts.lumber_camp || 0) < (pop >= 14 && clan.stockpile.wood < pop * 6 ? 2 : 1)) {

@@ -45,5 +45,5 @@ test('quarries and mines need mountains or rocky hills and a reachable face', ()
   const t = world.grid[town.centerR][town.centerC];
   assert.ok(extractionSiteProblem(world, t.r, t.c));
   const flat = world.grid.flat().find((x) => x.terrain === 'grassland')!;
-  assert.match(extractionSiteProblem(world, flat.r, flat.c)!, /mountains or rocky hills/);
+  assert.match(extractionSiteProblem(world, flat.r, flat.c)!, /carved into mountains/);
 });

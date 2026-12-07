@@ -673,8 +673,8 @@ export default function App() {
             const first = Object.values(w.clans)[0];
             setSelection(first ? { kind: 'clan', clanId: first.id } : null);
           }}
-          onNewWorld={(seed) => {
-            const fresh = createInitialWorld(seed);
+          onNewWorld={(seed, story) => {
+            const fresh = createInitialWorld(seed, story);
             leaveBattle();
             setDismissedBattles([]);
             setDismissedVictory('');

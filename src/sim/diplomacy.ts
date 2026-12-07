@@ -363,6 +363,7 @@ export function declareWar(
     adjustRelationReason(rel, 'Betrayed active treaty', -40);
   }
 
+  if (rel.state !== 'war' && rel.state !== 'blood_feud') rel.warSince = world.year;
   rel.state = rel.opinion <= -70 ? 'blood_feud' : 'war';
   adjustRelationReason(rel, reasonLabel, -25);
   rel.lastActionYear = world.year;
@@ -531,8 +532,13 @@ export function stepDiplomacySeasonal(world: WorldState, rng: SeededRNG) {
         // Chance for war exhaustion peace
         const popA = getClanPeople(world, a.id).length;
         const popB = getClanPeople(world, b.id).length;
-        const exhausted = popA < 7 || popB < 7 || a.stockpile.food < 12 || b.stockpile.food < 12;
-        if (exhausted && rel.state !== 'blood_feud' && rng.chance(0.45)) {
+        // War weariness: a long war, or one that has thinned out either side's fighting-age adults, wears down
+        const fightersA = getClanPeople(world, a.id).filter((p) => p.age >= 16 && p.age <= 55).length;
+        const fightersB = getClanPeople(world, b.id).filter((p) => p.age >= 16 && p.age <= 55).length;
+        const longWar = world.year - (rel.warSince ?? rel.lastActionYear) >= 2;
+        const exhausted = popA < 7 || popB < 7 || a.stockpile.food < 12 || b.stockpile.food < 12 ||
+          fightersA < 10 || fightersB < 10 || longWar;
+        if (exhausted && (rel.state !== 'blood_feud' || longWar) && rng.chance(0.45)) {
           const weaker = popA < popB ? a : b;
           makePeace(world, a.id, b.id, weaker.id, Math.min(15, Math.floor(weaker.stockpile.gold * 0.3)), 10);
         }

@@ -13,6 +13,7 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@google/genai": "^3.7.0",
     "@tailwindcss/vite": "^4.3.5",
     "@types/express": "^5.0.6",

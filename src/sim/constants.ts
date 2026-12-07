@@ -6,6 +6,7 @@ import {
   PersonalTrait,
   PersonJob,
   ResourceStockpile,
+  RoadTier,
   ResourceType,
   Season,
   SettlementStage,
@@ -305,14 +306,14 @@ export const STAGE_ORDER: Record<SettlementStage, number> = {
 export const BUILDINGS: Record<BuildingType, BuildingSpec> = {
   house: {
     type: 'house',
-    label: 'Cottage',
+    label: 'Home',
     tileId: 'b01_cottage_red',
-    cost: { wood: 14, stone: 4 },
-    buildWork: 16,
+    cost: { wood: 10, clay: 2 },
+    buildWork: 14,
     unlockStage: 'Hamlet',
-    housing: 6,
+    housing: 3,
     defense: 1,
-    description: 'Timber-framed home sheltering up to 6 clan members.',
+    description: 'Starts as a thatch hut (3 beds); timber townhouses (6) and stone manors (10) follow the eras.',
   },
   longhouse: {
     type: 'longhouse',
@@ -545,6 +546,18 @@ export const BUILDINGS: Record<BuildingType, BuildingSpec> = {
     defense: 2,
     description: 'Preserves clan chronicles, laws, and high learning.',
   },
+  alchemist: {
+    type: 'alchemist',
+    label: 'Alchemist Workshop',
+    tileId: 'b16_alchemist_workshop',
+    cost: { wood: 16, stone: 30, gold: 25, clay: 10 },
+    buildWork: 34,
+    unlockStage: 'Town',
+    housing: 0,
+    job: 'wizard',
+    defense: 2,
+    description: 'Arcane workshop of the High era: trains the clan\'s wizards, who guard it and fight with spells.',
+  },
   road: {
     type: 'road',
     label: 'Road',
@@ -569,9 +582,25 @@ export const BUILDINGS: Record<BuildingType, BuildingSpec> = {
   },
 };
 
-export const ROAD_COSTS: Record<'dirt' | 'cobble', Partial<ResourceStockpile>> = {
+/** Homes by tier: what each holds, what raising one to that tier costs on top of the hut, and its era. */
+export const HOUSE_TIERS: Record<1 | 2 | 3, { label: string; beds: number; era: 1 | 2 | 3; upgrade: Partial<ResourceStockpile> }> = {
+  1: { label: 'Thatch Hut', beds: 3, era: 1, upgrade: {} },
+  2: { label: 'Timber Townhouse', beds: 6, era: 2, upgrade: { wood: 18, stone: 6 } },
+  3: { label: 'Stone Manor', beds: 10, era: 3, upgrade: { stone: 26, wood: 8 } },
+};
+
+/** What a tile of each road tier costs, and the era it needs. */
+export const ROAD_COSTS: Record<RoadTier, Partial<ResourceStockpile>> = {
   dirt: { wood: 1 },
-  cobble: { stone: 4 },
+  cobble: { stone: 1 },
+  concrete: { stone: 1, iron: 1 },
+};
+export const ROAD_ERA: Record<RoadTier, 1 | 2 | 4> = { dirt: 1, cobble: 2, concrete: 4 };
+/** Movement cost on each tier (open ground is 1): +25%, +50% and +75% speed. Dirt turns to mud in winter. */
+export const ROAD_MOVE_COST: Record<RoadTier, { normal: number; winter: number }> = {
+  dirt: { normal: 0.8, winter: 1.1 },
+  cobble: { normal: 1 / 1.5, winter: 0.72 },
+  concrete: { normal: 1 / 1.75, winter: 0.6 },
 };
 
 export const BUILDING_LIST = Object.values(BUILDINGS);

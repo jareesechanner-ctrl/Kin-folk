@@ -5,6 +5,7 @@ import { markLogged } from './forest';
 import {
   ALL_TRAITS,
   BUILDINGS,
+  HOUSE_TIERS,
   FEMALE_NAMES,
   MALE_NAMES,
   SEASON_EFFECTS,
@@ -223,6 +224,10 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
   const barracks = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'barracks' || b.type === 'watchtower'));
   const workshops = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'workshop' || b.type === 'tavern'));
   const schools = clanBuildings.filter((b) => b.stage === 'complete' && (b.type === 'schoolhouse' || b.type === 'scriptorium'));
+  // Wizards only exist in the High & Arcane era, two to each alchemist workshop, and never take other work
+  const arcane = (clan.era ?? 1) >= 4 ? clanBuildings.filter((b) => b.stage === 'complete' && b.type === 'alchemist') : [];
+  const wizardCap = arcane.length * 2;
+  let wizards = 0;
 
   const way = clan.culture.wayOfLife;
   const inArmy = new Set<string>();
@@ -281,6 +286,16 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
       p.workTile = p.homeTile;
       continue;
     }
+
+    if (arcane.length && p.age >= 18 && wizards < wizardCap &&
+        (p.job === 'wizard' || (p.job !== 'chief' && (p.traits.includes('Curious') || rng.chance(0.08))))) {
+      const at = arcane[wizards % arcane.length];
+      p.job = 'wizard';
+      p.workTile = { r: at.r, c: at.c };
+      wizards++;
+      continue;
+    }
+    if (p.job === 'wizard') p.job = 'farmer'; // the workshop is gone: back to ordinary work below
 
     // Land clearing crew (woodcutters/builders) when Clear Land tasks are active
     if (clearingSites.length > 0 && assignedClearers < maxClearers) {
@@ -474,6 +489,8 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
         const dockBonus = wt?.terrain === 'coast' || wt?.terrain === 'river' ? 1.15 : 1.0;
         foodProducedToday += 1.28 * sfx.foodYieldMult * eff * wayBonus * dockBonus * blessMult * granaryBonus;
         if (wt?.resource === 'herbs') clan.stockpile.herbs += 0.08 * eff;
+        // Clay pits dug at the field edge on clay ground (floodplains and riverbanks)
+        if (wt?.resource === 'clay') clan.stockpile.clay += 0.06 * eff;
       } else if (p.job === 'woodcutter') {
         clan.stockpile.wood += 1.15 * eff;
         if (wt?.terrain === 'forest' || clan.culture.wayOfLife === 'Hunters') {
@@ -486,7 +503,8 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
         if (wt?.terrain === 'mountains' || wt?.resource === 'iron') {
           clan.stockpile.iron += 0.28 * eff * wayBonus;
         }
-        if (wt?.resource === 'clay' || wt?.terrain === 'hills') {
+        // Quarries cut clay as well as stone from the massif (as their description promises)
+        if (wt?.resource === 'clay' || wt?.terrain === 'hills' || wt?.building?.type === 'quarry') {
           clan.stockpile.clay += 0.22 * eff;
         }
         if (wt?.resource === 'gold') {
@@ -517,7 +535,8 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
           foodProducedToday += 0.35 * eff;
         }
       } else if (p.job === 'crafter') {
-        if (clan.stockpile.clay >= 0.1) {
+        // Crafters work only clay beyond what the builders need for schoolhouses and homes
+        if (clan.stockpile.clay >= 24) {
           clan.stockpile.clay -= 0.08;
           clan.stockpile.gold += 0.3 * eff;
         } else {
@@ -697,12 +716,16 @@ export function stepPeopleDaily(world: WorldState, rng: SeededRNG) {
     p.happiness = Math.max(5, Math.min(100, p.happiness + (targetHappy - p.happiness) * 0.15));
     p.moodReason = reason;
 
+    // On shift (builders and miners on site, everyone else in the work part of their round) only a crisis
+    // pulls a villager away from work; needs are met in their own time
+    const onShift = p.age >= 16 && (!!localWork || errandFor(p, world.totalDays) === 'work');
     const utilityResult = stepUtilityAiPerson(
       world,
       p,
       settlement,
       broadcastsByClan[p.clanId] || [],
-      isMarching
+      isMarching,
+      onShift,
     );
 
     if (!isMarching) {
@@ -869,7 +892,7 @@ export function stepPeopleSeasonal(world: WorldState, rng: SeededRNG) {
       );
       for (const mom of pairedWomen) {
         if (mom.childrenIds.length >= 4) continue;
-        if (rng.chance(0.14 * sfx.birthMult)) {
+        if (rng.chance(0.17 * sfx.birthMult)) {
           const dad = world.people[mom.partnerId!]!;
           const s = world.settlements[mom.settlementId] || Object.values(world.settlements).find((x) => x.clanId === clan.id);
           if (!s) continue;
@@ -903,6 +926,29 @@ export function stepPeopleSeasonal(world: WorldState, rng: SeededRNG) {
       }
     }
 
+    // Newcomers: a well-fed clan with empty beds and nobody left to marry draws young settlers from the
+    // wilds (open clans far more often), so a small founding stock is not doomed to die out as siblings
+    const living = getClanPeople(world, clan.id);
+    if (surplus && living.length < housingCap && living.length < 130) {
+      const free = (g: 'F' | 'M') => living.some((p) => p.gender === g && p.age >= 18 && p.age <= 40 && !p.partnerId);
+      const missing = !free('F') ? 'F' : !free('M') ? 'M' : null;
+      if (missing && rng.chance(0.12 + clan.temperament.openness / 400)) {
+        const s = Object.values(world.settlements).find((x) => x.clanId === clan.id);
+        if (s) {
+          const comer = createPerson(world, {
+            clan, settlement: s, age: 18 + rng.int(0, 10), gender: missing,
+            history: [`Came to ${s.name} as a settler in ${world.season} Y${world.year}, drawn by full granaries.`],
+          }, rng);
+          addEvent(world, {
+            category: 'life',
+            title: `A settler joins ${clan.name}`,
+            description: `${comer.name} arrived at ${s.name} from the wilds, drawn by its full granaries and empty beds.`,
+            clanId: clan.id, personId: comer.id, r: s.centerR, c: s.centerC,
+          });
+        }
+      }
+    }
+
     // Social bonds (friend / rival)
     if (members.length >= 3 && rng.chance(0.45)) {
       const a = rng.pick(members);
@@ -924,7 +970,7 @@ export function countClanHousing(world: WorldState, clanId: string): number {
     for (let c = 0; c < world.gridSize; c++) {
       const b = world.grid[r][c].building;
       if (b && b.clanId === clanId && b.stage === 'complete') {
-        if (b.type === 'house') cap += 6;
+        if (b.type === 'house') cap += HOUSE_TIERS[b.houseTier ?? 2].beds;
         else if (b.type === 'longhouse') cap += 6;
         else if (b.type === 'barracks' || b.type === 'tavern') cap += 2;
       }

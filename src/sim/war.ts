@@ -6,13 +6,21 @@ import { adjustRelationReason, getDiplomaticLabel, getRelation, makePeace } from
 import { findGridPath, isEnemyIntactWall, stepAlongGridPath } from './pathfinding';
 import { addEvent, getClanPeople, killPerson, nextId } from './people';
 import { SeededRNG } from './rng';
+import { combatTick, sideMorale, startEngagement } from './engagement';
+import { garrisonOf, planSiege, siegeDay } from './siege';
+import { advanceWarGoal, goalAllowsConquest, warGoalOf } from './warGoals';
 import {
   ArmyGroup,
   ArmyUnitType,
   BattleModifier,
+  BattlePhase,
   BattleReport,
   Clan,
+  EngagementEntry,
+  EngagementPhase,
   Settlement,
+  SiegePlanOption,
+  SiegeRoute,
   WatchtowerVolley,
   WorldState,
 } from './types';
@@ -159,10 +167,169 @@ function recallArmy(world: WorldState, army: ArmyGroup) {
   army.path = [];
   army.siegeApproach = undefined;
   army.siegeWall = undefined;
+  army.siege = undefined;
   const origin = world.settlements[army.originSettlementId];
   if (!origin) return;
   army.targetR = origin.centerR;
   army.targetC = origin.centerC;
+}
+
+/** The older phase names the map renderer animates. */
+const RENDER_PHASE: Record<EngagementPhase, BattlePhase> = {
+  approach: 'rally', skirmish: 'volley', melee: 'clash', rout: 'rout', pursuit: 'rout',
+};
+const PHASE_LABEL: Record<EngagementPhase, string> = {
+  approach: 'Approach', skirmish: 'Skirmish', melee: 'Melee', rout: 'Rout', pursuit: 'Pursuit',
+};
+export const SIEGE_ROUTE_LABEL: Record<SiegeRoute, string> = {
+  gate: 'Gate assault', breach: 'Breach', escalade: 'Escalade', starve: 'Starve-out',
+};
+
+/** The lines meet: split both sides into bannered squads and open the engagement. */
+function beginEngagement(world: WorldState, army: ArmyGroup, entry: EngagementEntry) {
+  const forces = getBattleForces(world, army);
+  const attacker = world.clans[army.clanId];
+  const defender = world.clans[army.targetClanId];
+  army.state = 'fighting';
+  army.engagementStarted ??= world.totalDays;
+  if (!forces || !attacker || !defender) return;
+  let defenderMorale = 65 + (forces.defLeader?.traits.includes('Clever') ? 5 : 0) + (army.battleAid ?? 0) / 2;
+  if (entry === 'escalade') defenderMorale += 5; // they hold the wall walk
+  if (entry === 'starve') defenderMorale = 30; // weak with hunger
+  army.engagement = startEngagement({
+    attackerIds: army.warriorIds, defenderIds: forces.defWarriors.map((p) => p.id),
+    attackerEra: attacker.era ?? 1, defenderEra: defender.era ?? 1,
+    attackerUnit: army.unitType, defenderUnit: forces.defUnit,
+    attackerMorale: army.morale, defenderMorale: Math.min(100, defenderMorale), entry,
+  });
+  army.entryRoute = entry;
+  army.engagementPhase = army.engagement.phase;
+  army.battlePhase = RENDER_PHASE[army.engagement.phase];
+  army.maxClashDays = 6;
+  army.clashTimer = 6;
+  battleLog(world, army, entry === 'escalade' ? 'The fight is on the wall walk.' : 'Both sides rally beneath their banners.');
+}
+
+/** One day of the engagement: run the combat tick and apply its dead and wounded to the world. */
+function engagementDay(world: WorldState, army: ArmyGroup, rng: SeededRNG, storm: boolean) {
+  const eng = army.engagement!;
+  const attacker = world.clans[army.clanId];
+  const defender = world.clans[army.targetClanId];
+  const target = world.settlements[army.targetSettlementId];
+  const forces = getBattleForces(world, army);
+  if (!forces || !attacker || !defender || !target) { eng.done = true; return; }
+  // Only the living fight on
+  for (const squad of eng.squads) {
+    squad.ids = squad.ids.filter((id) => {
+      const p = world.people[id];
+      return p?.alive && (squad.side === 'attacker' ? army.warriorIds.includes(id)
+        : p.clanId === defender.id && p.age >= 16 && p.settlementId === target.id);
+    });
+  }
+  const battleName = `${army.mission === 'siege' ? 'siege' : 'battle'} of ${target.name}`;
+  const result = combatTick(eng, { attacker: { perMan: forces.attPerMan }, defender: { perMan: forces.defPerMan }, storm }, rng);
+  for (const k of result.killed) {
+    const p = world.people[k.id];
+    if (!p?.alive) continue;
+    (army.fallen ??= []).push({ id: p.id, name: p.name, role: k.side === 'attacker' ? army.unitType : p.job, side: k.side });
+    if (k.side === 'defender' && p.id === defender.leaderId) {
+      adjustRelationReason(getRelation(world, attacker.id, defender.id), `Killed chief ${p.name}`, -60);
+    }
+    killPerson(world, p, k.side === 'attacker' ? `slain at the ${battleName}` : `defending ${target.name} in the ${battleName}`);
+  }
+  army.warriorIds = army.warriorIds.filter((id) => world.people[id]?.alive);
+  army.volleyHits = [];
+  for (const w of result.wounded) {
+    const p = world.people[w.id];
+    if (!p?.alive) continue;
+    p.health = Math.max(1, p.health - rng.int(4, 12));
+    if (!army.damagedFolk?.includes(p.id)) (army.damagedFolk ??= []).push(p.id);
+    if (eng.phase === 'skirmish' || eng.phase === 'approach') army.volleyHits.push({ side: w.side === 'attacker' ? 'defender' : 'attacker', personId: p.id });
+  }
+  for (const line of result.log) battleLog(world, army, line);
+  army.morale = Math.round(sideMorale(eng, 'attacker'));
+  army.engagementPhase = eng.phase;
+  army.battlePhase = RENDER_PHASE[eng.phase];
+  army.maxClashDays = Math.max(6, eng.day + (eng.done ? 0 : 2));
+  army.clashTimer = Math.max(0, army.maxClashDays - eng.day);
+}
+
+/** The army found a wall ring in its way: read the defences and pick a plan. */
+function openSiege(world: WorldState, army: ArmyGroup, rng: SeededRNG, opts: { moverClanId: string; mounted: boolean }) {
+  const plan = planSiege(world, army);
+  let best = plan.options[0];
+  let stand = best && plan.stands.get(`${best.r},${best.c}`);
+  if (!best) {
+    // Not the target's own ring (another wall in the way): work on the wall the road runs into
+    const planned = findGridPath(world, army.r, army.c, army.targetR, army.targetC, opts, true);
+    const nextWall = planned.find((point) => isEnemyIntactWall(world.grid[point.r][point.c], army.clanId));
+    const index = nextWall ? planned.indexOf(nextWall) : -1;
+    if (!nextWall) {
+      army.routing = true;
+      recallArmy(world, army);
+      return;
+    }
+    const wall = world.grid[nextWall.r][nextWall.c].building!;
+    best = { route: wall.type === 'gatehouse' ? 'gate' : 'breach', r: nextWall.r, c: nextWall.c,
+      tier: (wall.wallTier || 1) as 1 | 2 | 3 | 4, score: 0, estDays: 0, estLosses: 0, reason: 'Force the wall across the road' };
+    stand = index > 0 ? planned[index - 1] : { r: Math.round(army.r), c: Math.round(army.c) };
+  }
+  army.engagementStarted ??= world.totalDays;
+  army.mission = 'siege';
+  const target = world.settlements[army.targetSettlementId];
+  if (best.score < 0) {
+    battleLog(world, army, `The ${WALL_TIERS[best.tier].name} of ${target?.name ?? 'the town'} is too strong to take; the attackers strike camp.`);
+    resolveSettlementBattle(world, army, rng, { siegeFailed: best });
+    recallArmy(world, army);
+    return;
+  }
+  const previous = army.siege;
+  army.siege = {
+    plan: best, stand, startedDay: previous?.startedDay ?? world.totalDays, day: previous?.day ?? 0,
+    ladderTries: previous?.ladderTries ?? 0, planStartDay: previous?.day ?? 0, pendingLoss: previous?.pendingLoss ?? 0,
+    replanDay: world.totalDays + 8,
+  };
+  if (!previous || previous.plan.route !== best.route || previous.plan.r !== best.r || previous.plan.c !== best.c) {
+    battleLog(world, army, `${previous ? 'New siege plan' : 'Siege plan'}: ${SIEGE_ROUTE_LABEL[best.route]}. ${best.reason}.`);
+  }
+}
+
+/** A day of the siege: walk to the planned point, then work it. */
+function siegeStep(world: WorldState, army: ArmyGroup, rng: SeededRNG, speed: number, opts: { moverClanId: string; mounted: boolean }) {
+  const siege = army.siege!;
+  const stand = siege.stand;
+  if (stand && (Math.round(army.r) !== stand.r || Math.round(army.c) !== stand.c)) {
+    army.siegeWall = undefined;
+    army.battlePhase = 'rally';
+    const res = stepAlongGridPath(world, army, stand.r, stand.c, speed, army, opts);
+    if (res.blocked) {
+      // The way round is shut: work the wall in front of us instead
+      siege.stand = { r: Math.round(army.r), c: Math.round(army.c) };
+      army.siege = undefined;
+      openSiege(world, army, rng, opts);
+      const next = army.siege as ArmyGroup['siege'];
+      if (next) next.stand = { r: Math.round(army.r), c: Math.round(army.c) };
+    }
+    return;
+  }
+  army.siegeWall = { r: siege.plan.r, c: siege.plan.c };
+  army.battlePhase = siege.plan.route === 'starve' ? 'rally' : 'clash';
+  const outcome = siegeDay(world, army, rng);
+  if (outcome === 'opened') {
+    army.entryRoute = siege.plan.route === 'gate' ? 'gate' : 'breach';
+    army.siege = undefined;
+    army.path = [];
+  } else if (outcome === 'scaled' || outcome === 'starved') {
+    army.siege = undefined;
+    beginEngagement(world, army, outcome === 'scaled' ? 'escalade' : 'starve');
+  } else if (outcome === 'failed') {
+    const target = world.settlements[army.targetSettlementId];
+    battleLog(world, army, `The siege of ${target?.name ?? 'the town'} is broken off.`);
+    resolveSettlementBattle(world, army, rng, { siegeFailed: siege.plan });
+    recallArmy(world, army);
+  } else if (outcome === 'replan') {
+    openSiege(world, army, rng, opts);
+  }
 }
 
 export function stepArmiesDaily(world: WorldState, rng: SeededRNG) {
@@ -212,49 +379,18 @@ export function stepArmiesDaily(world: WorldState, rng: SeededRNG) {
 
     army.volleyHits = [];
     if (army.state === 'fighting') {
-      army.clashTimer--;
-      const progress = 1 - army.clashTimer / (army.maxClashDays || 7);
-      const phase = progress < 0.25 ? 'rally' : progress < 0.55 ? 'volley' : 'clash';
-      if (phase !== army.battlePhase) {
-        army.battlePhase = phase;
-        battleLog(world, army, phase === 'volley' ? 'The lines exchange volleys.' : 'The lines charge.');
-      }
-      if (phase === 'volley') {
-        const forces = getBattleForces(world, army);
-        if (forces) {
-          const squads = [
-            { side: 'attacker' as const, unit: army.unitType, targets: forces.defWarriors },
-            { side: 'defender' as const, unit: forces.defUnit, targets: army.warriorIds.map(id => world.people[id]) },
-          ];
-          for (const squad of squads) {
-            if (squad.unit !== 'Archers' || !squad.targets.length || !rng.chance(storm ? 0.3 : 0.72)) continue;
-            const hit = rng.pick(squad.targets);
-            hit.health = Math.max(1, hit.health - (storm ? 3 : 8));
-            if (!army.damagedFolk?.includes(hit.id)) (army.damagedFolk ??= []).push(hit.id);
-            army.volleyHits.push({ side: squad.side, personId: hit.id });
-            if (squad.side === 'defender') army.morale = Math.max(0, army.morale - 3);
-            battleLog(world, army, `${hit.name} was wounded by an archer volley.`);
-          }
-        }
-      }
-      if (army.clashTimer <= 0 || army.morale <= 0) {
+      if (!army.engagement) beginEngagement(world, army, army.entryRoute ?? 'field');
+      if (army.engagement) engagementDay(world, army, rng, storm);
+      if (!army.engagement || army.engagement.done || !army.warriorIds.length) {
         resolveSettlementBattle(world, army, rng);
         recallArmy(world, army);
       }
+    } else if (army.state === 'marching' && army.siege) {
+      const speed = 0.55 * sfx.travelSpeedMult * (mounted ? 1.3 : 1);
+      siegeStep(world, army, rng, speed, opts);
     } else {
       const speed = (army.state === 'returning' ? 0.62 : 0.55) * sfx.travelSpeedMult * (mounted ? 1.3 : 1);
-      const goal = { r: army.targetR, c: army.targetC };
-      if (army.state === 'marching' && army.siegeApproach) {
-        const direct = findGridPath(world, army.r, army.c, goal.r, goal.c, opts);
-        if (direct.length || (army.r === goal.r && army.c === goal.c)) army.siegeApproach = undefined;
-        else Object.assign(goal, army.siegeApproach);
-      }
-      const result = stepAlongGridPath(world, army, goal.r, goal.c, speed, army, opts);
-      if (army.siegeApproach && (result.arrived || result.blocked)) {
-        army.siegeApproach = undefined;
-        result.arrived = false;
-        result.blocked = true;
-      }
+      const result = stepAlongGridPath(world, army, army.targetR, army.targetC, speed, army, opts);
       if (army.state === 'returning' && result.arrived) continue;
       if (army.state === 'marching') {
         if (result.entered?.terrain === 'river') {
@@ -263,46 +399,11 @@ export function stepArmiesDaily(world: WorldState, rng: SeededRNG) {
         }
         else if (result.entered) army.riverCrossingDays = Math.max(0, (army.riverCrossingDays ?? 0) - 1);
         if (result.arrived) {
-          army.state = 'fighting';
-          army.engagementStarted ??= world.totalDays;
           army.siegeWall = undefined;
-          battleLog(world, army, 'Both sides rally beneath their banners.');
-          army.clashTimer = army.mission === 'raid' ? 5 : 8;
-          army.maxClashDays = army.clashTimer;
-          army.battlePhase = 'rally';
+          beginEngagement(world, army, army.entryRoute ?? 'field');
           if (target) target.lastUnderAttackDays = 10;
         } else if (result.blocked) {
-          // This route is for siege planning only. Movement still validates every edge.
-          const planned = findGridPath(world, army.r, army.c, army.targetR, army.targetC, opts, true);
-          const nextWall = planned.find(point => isEnemyIntactWall(world.grid[point.r][point.c], army.clanId));
-          const index = nextWall ? planned.indexOf(nextWall) : -1;
-          if (nextWall && index === 0) {
-            const wall = world.grid[nextWall.r][nextWall.c].building!;
-            if (!army.siegeWall) battleLog(world, army, `The attackers close on the ${BUILDINGS[wall.type].label.toLowerCase()}.`);
-            army.engagementStarted ??= world.totalDays;
-            army.siegeWall = nextWall;
-            army.mission = 'siege';
-            army.battlePhase = 'clash';
-            wall.hp = Math.max(0, wall.hp - (8 + army.warriorIds.length * 3) *
-              (here?.terrain === 'river' ? 0.7 : 1));
-            if (wall.hp === 0) {
-              wall.breached = true;
-              army.breachedWall = true;
-              (army.brokenDefences ??= []).push(`${BUILDINGS[wall.type].label} at (${wall.r}, ${wall.c})`);
-              army.breachTile = { r: wall.r, c: wall.c, day: world.totalDays };
-              battleLog(world, army, 'The defence collapsed into rubble.');
-              addEvent(world, {
-                category: 'war', title: 'Border fortification breached',
-                description: `${world.clans[army.clanId].name} breached the defenses at (${wall.r}, ${wall.c}).`,
-                clanId: army.clanId, r: wall.r, c: wall.c,
-              });
-            }
-          } else if (index > 0) {
-            army.siegeApproach = planned[index - 1];
-          } else {
-            army.routing = true;
-            recallArmy(world, army);
-          }
+          openSiege(world, army, rng, opts);
         }
       }
     }
@@ -315,9 +416,9 @@ export function stepArmiesDaily(world: WorldState, rng: SeededRNG) {
       person.pos.path = [];
       person.pos.edgeProgress = 0;
     }
-    remaining.push(army);
+    if (army.state === 'returning' || world.armies.includes(army)) remaining.push(army);
   }
-  world.armies = remaining.filter(a => world.clans[a.clanId]?.alive);
+  world.armies = remaining.filter(a => world.clans[a.clanId]?.alive && world.armies.includes(a));
 }
 
 function getUnitStrengthMult(unit: ArmyUnitType, hasSmithy: boolean, weaponTier = 0): number {
@@ -330,18 +431,24 @@ function getUnitStrengthMult(unit: ArmyUnitType, hasSmithy: boolean, weaponTier 
   return (hasSmithy ? base * 1.12 : base) * tierMult;
 }
 
+/** How much the walls help the defenders, by how the attackers got in. */
+const ENTRY_FORT: Record<EngagementEntry, number> = { field: 1, breach: 1.12, gate: 1.08, escalade: 1.3, starve: 0.85 };
+
 export function getBattleForces(world: WorldState, army: ArmyGroup) {
   const attacker = world.clans[army.clanId];
   const defender = world.clans[army.targetClanId];
   const target = world.settlements[army.targetSettlementId];
   if (!attacker || !defender || !target || !defender.alive) return;
 
-  const defenders = getClanPeople(world, defender.id).filter(
-    (p) => p.age >= 16 && p.age <= 58 && p.settlementId === target.id
-  );
-  const defWarriors = defenders.slice(0, Math.max(2, Math.floor(defenders.length * 0.5)));
+  const eng = army.engagement;
+  const garrison = garrisonOf(world, target);
+  const defWarriors = eng
+    ? eng.squads.filter((s) => s.side === 'defender').flatMap((s) => s.ids)
+      .map((id) => world.people[id]).filter((p) => p?.alive && p.clanId === defender.id)
+    : garrison;
 
   let wallDefense = 0;
+  let works = 0;
   let attSmithy = false;
   let defSmithy = false;
   for (let r = 0; r < world.gridSize; r++) {
@@ -356,14 +463,14 @@ export function getBattleForces(world: WorldState, army: ArmyGroup) {
           const baseDef = WALL_TIERS[tier].defenseBonus;
           wallDefense += b.breached ? Math.round(baseDef * 0.35) : baseDef;
         }
-        if (b.type === 'watchtower') wallDefense += 14;
-        if (b.type === 'barracks') wallDefense += 10;
+        if (b.type === 'watchtower') { wallDefense += 14; works += 14; }
+        if (b.type === 'barracks') { wallDefense += 10; works += 10; }
       }
     }
   }
   // Wizards of the High & Arcane era hold the town with spells
-  for (const p of defenders) {
-    if (p.job === 'wizard') wallDefense += 16;
+  for (const p of garrison) {
+    if (p.job === 'wizard') { wallDefense += 16; works += 16; }
   }
 
   const targetTile = world.grid[target.centerR]?.[target.centerC];
@@ -371,77 +478,55 @@ export function getBattleForces(world: WorldState, army: ArmyGroup) {
 
   const attLeader = attacker.leaderId ? world.people[attacker.leaderId] : null;
   const defLeader = defender.leaderId ? world.people[defender.leaderId] : null;
+  const defUnit = getClanUnitType(world, defender);
 
-  const attPower =
-    army.warriorIds.filter(id => world.people[id]?.alive).length *
-    12 *
-    getUnitStrengthMult(army.unitType, attSmithy, attacker.weaponTier || 0) *
-    (0.8 + army.morale / 250) *
+  const attPerMan = 12 * getUnitStrengthMult(army.unitType, attSmithy, attacker.weaponTier || 0) *
     (attLeader?.traits.includes('Brave') ? 1.15 : 1.0) *
     ((army.riverCrossingDays ?? 0) > 0 ? 0.7 : 1);
+  const defPerMan = 11 * getUnitStrengthMult(defUnit, defSmithy, defender.weaponTier || 0) *
+    (1 + terrainDef / 100) *
+    (defLeader?.traits.includes('Clever') ? 1.15 : 1.0) * (1 + (army.battleAid ?? 0) / 100) *
+    (1 + Math.min(0.45, works / 150)) * ENTRY_FORT[eng?.entry ?? army.entryRoute ?? 'field'];
 
-  const defUnit = getClanUnitType(world, defender);
-  const defPower =
-    (defWarriors.length * 11 * getUnitStrengthMult(defUnit, defSmithy, defender.weaponTier || 0) +
-      wallDefense) * (1 + terrainDef / 100) *
-    (defLeader?.traits.includes('Clever') ? 1.15 : 1.0) * (1 + (army.battleAid ?? 0) / 100);
+  const attMorale = army.morale;
+  const defMorale = eng ? sideMorale(eng, 'defender') : 65;
+  const attPower = army.warriorIds.filter(id => world.people[id]?.alive).length * attPerMan * (0.8 + attMorale / 250);
+  // Before the lines meet the wall still counts in full: the balance a watcher sees at the gate
+  const defPower = defWarriors.length * defPerMan * (0.8 + defMorale / 250) + (eng ? 0 : wallDefense);
 
   return { attacker, defender, target, defWarriors, wallDefense, targetTile, terrainDef,
-    attLeader, defLeader, defUnit, attPower, defPower };
+    attLeader, defLeader, defUnit, attPower, defPower, attPerMan, defPerMan };
 }
 
-function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: SeededRNG) {
+function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: SeededRNG,
+  opts: { siegeFailed?: SiegePlanOption } = {}) {
   const forces = getBattleForces(world, army);
   if (!forces) return;
   const { attacker, defender, target, defWarriors, wallDefense, targetTile, terrainDef,
     attLeader, defLeader, defUnit } = forces;
+  const eng = army.engagement;
   const originalOwners = world.grid.flat().map(tile => tile.ownerClanId);
   const buildingsLost = [...(army.brokenDefences ?? [])];
-  const attPower = army.morale > 0 ? forces.attPower * rng.float(0.85, 1.18) : 0;
-  const defPower = forces.defPower * rng.float(0.85, 1.18);
-  const attackerWon = attPower > 0 && attPower >= defPower;
+  const attackerWon = !opts.siegeFailed && !!eng && eng.routedSide === 'defender' && army.warriorIds.length > 0;
   army.routing = !attackerWon;
   army.battlePhase = 'rout';
-  battleLog(world, army, `${attackerWon ? defender.name : attacker.name}'s line broke and retreated.`);
-  const battleType = army.mission === 'raid' ? 'raid' : army.mission === 'siege' ? 'siege' : army.warriorIds.length + defWarriors.length <= 8 ? 'skirmish' : 'battle';
+  if (eng) army.engagementPhase = eng.phase;
+  if (!opts.siegeFailed) battleLog(world, army, `${attackerWon ? defender.name : attacker.name}'s line broke and retreated.`);
+  const startCount = (side: 'attacker' | 'defender') =>
+    eng ? eng.squads.filter((s) => s.side === side).reduce((n, s) => n + s.startCount, 0) : 0;
+  const battleType = army.mission === 'raid' ? 'raid' : army.mission === 'siege' ? 'siege'
+    : (eng ? startCount('attacker') + startCount('defender') : army.warriorIds.length + defWarriors.length) <= 8 ? 'skirmish' : 'battle';
   const battleName = `${battleType === 'siege' ? 'Siege' : battleType === 'raid' ? 'Raid' : battleType === 'skirmish' ? 'Skirmish' : 'Battle'} of ${target.name}`;
-
-  const attCasCount = attackerWon
-    ? rng.int(0, Math.max(0, Math.floor(army.warriorIds.length * 0.25)))
-    : rng.int(1, Math.max(1, Math.floor(army.warriorIds.length * 0.45)));
-
-  const defCasCount = attackerWon
-    ? rng.int(1, Math.max(1, Math.floor(defWarriors.length * 0.42)))
-    : rng.int(0, Math.max(0, Math.floor(defWarriors.length * 0.22)));
 
   const attCasualties: { id: string; name: string; role: string }[] = [];
   const defCasualties: { id: string; name: string; role: string }[] = [];
-
-  const shuffledAtt = rng.shuffle([...army.warriorIds]);
-  for (let i = 0; i < Math.min(attCasCount, shuffledAtt.length); i++) {
-    const p = world.people[shuffledAtt[i]];
-    if (p && p.alive) {
-      attCasualties.push({ id: p.id, name: p.name, role: army.unitType });
-      killPerson(world, p, `slain at the ${battleName}`);
-    }
+  for (const f of army.fallen ?? []) {
+    (f.side === 'attacker' ? attCasualties : defCasualties).push({ id: f.id, name: f.name, role: f.role });
   }
-
   for (const id of army.towerCasualtyIds ?? []) {
     const person = world.people[id];
     if (person && !person.alive && !attCasualties.some(c => c.id === id)) {
       attCasualties.push({ id, name: person.name, role: army.unitType });
-    }
-  }
-  const shuffledDef = rng.shuffle(defWarriors);
-  for (let i = 0; i < Math.min(defCasCount, shuffledDef.length); i++) {
-    const p = shuffledDef[i];
-    if (p && p.alive) {
-      defCasualties.push({ id: p.id, name: p.name, role: p.job });
-      if (p.id === defender.leaderId) {
-        const rel = getRelation(world, attacker.id, defender.id);
-        adjustRelationReason(rel, `Killed chief ${p.name}`, -60);
-      }
-      killPerson(world, p, `defending ${target.name} in the ${battleName}`);
     }
   }
 
@@ -462,6 +547,8 @@ function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: Seeded
   const rel = getRelation(world, attacker.id, defender.id);
   adjustRelationReason(rel, `Clashed at ${target.name}`, -15);
   let diplomacyConsequence = `Opinion -15 (${getDiplomaticLabel(rel.state)})`;
+  const atWar = rel.state === 'war' || rel.state === 'blood_feud';
+  const goal = atWar ? warGoalOf(world, rel, attacker.id, defender.id) : undefined;
 
   const modifiers: BattleModifier[] = [];
   if ((army.riverCrossingDays ?? 0) > 0) modifiers.push({ label: 'River crossing (−30%)', effect: attacker.name, tone: 'negative' });
@@ -479,9 +566,25 @@ function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: Seeded
       tone: 'positive',
     });
   }
+  const siegeRoute: SiegeRoute | undefined = opts.siegeFailed?.route ??
+    (army.entryRoute && army.entryRoute !== 'field' ? army.entryRoute : undefined);
+  if (opts.siegeFailed) {
+    const days = world.totalDays - (army.engagementStarted ?? world.totalDays) + 1;
+    modifiers.push({
+      label: `${WALL_TIERS[opts.siegeFailed.tier].name} held (${SIEGE_ROUTE_LABEL[opts.siegeFailed.route]}, ${days} day${days === 1 ? '' : 's'})`,
+      effect: target.name,
+      tone: 'positive',
+    });
+  } else if (army.entryRoute === 'gate') {
+    modifiers.push({ label: 'Gate rammed', effect: attacker.name, tone: 'neutral' });
+  } else if (army.entryRoute === 'escalade') {
+    modifiers.push({ label: 'Escalade by ladder (defenders on the wall walk +30%)', effect: attacker.name, tone: 'neutral' });
+  } else if (army.entryRoute === 'starve') {
+    modifiers.push({ label: 'Garrison starved out (−15%)', effect: defender.name, tone: 'negative' });
+  }
   if (army.breachedWall) {
     modifiers.push({
-      label: `Wall Breached`,
+      label: army.breachTile ? `Wall Breached at (${army.breachTile.r}, ${army.breachTile.c})` : 'Wall Breached',
       effect: attacker.name,
       tone: 'negative',
     });
@@ -516,11 +619,11 @@ function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: Seeded
       tone: 'positive',
     });
   }
+  if (goal) modifiers.push({ label: `War goal: ${goal.label}`, effect: world.clans[goal.claimantId]?.name ?? '', tone: 'neutral' });
 
-  let defenderMoraleEnd = 78;
+  let defenderMoraleEnd = eng ? Math.round(sideMorale(eng, 'defender')) : opts.siegeFailed ? 85 : 78;
   if (attackerWon) {
     attacker.warsWon += 1;
-    defenderMoraleEnd = 22;
     modifiers.push({
       label: `${defender.name} Garrison Routed`,
       effect: 'Defender Morale Broken',
@@ -538,11 +641,14 @@ function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: Seeded
     lootSummary = `Seized ${Math.round(stealFood)} food, ${Math.round(stealWood)} wood, ${Math.round(stealGold)} gold`;
     territoryConsequence = `Outskirts of ${target.name} plundered by ${attacker.name}`;
 
-    // Annexation by Conquest: capture settlement on decisive siege or decisive victory
+    // Annexation by conquest: a won siege, or a decisive won battle, takes the town; a clan's last town falls
+    // only to a war fought for conquest
     const defSetPop = getClanPeople(world, defender.id).filter((p) => p.settlementId === target.id).length;
-    const shouldAnnex =
-      battleType === 'siege' ||
-      (battleType === 'battle' && (defSetPop <= 5 || attPower >= defPower * 1.38));
+    const decisive = !!eng && sideMorale(eng, 'attacker') >= 55 &&
+      defCasualties.length >= Math.max(2, startCount('defender') * 0.4);
+    const lastTown = !Object.values(world.settlements).some((s) => s.clanId === defender.id && s.id !== target.id);
+    const shouldAnnex = (battleType === 'siege' || (battleType === 'battle' && (defSetPop <= 5 || decisive))) &&
+      (!lastTown || goalAllowsConquest(goal, world));
 
     if (shouldAnnex) {
       annexSettlement(world, target, attacker, defender);
@@ -554,7 +660,7 @@ function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: Seeded
         territoryConsequence = `${target.name} annexed; ${defender.name} banner eliminated`;
         diplomacyConsequence = `${defender.name} conquered by ${attacker.name}`;
       }
-    } else if (battleType === 'raid' || rng.chance(0.5)) {
+    } else if (battleType === 'raid' || battleType === 'siege' || rng.chance(0.5)) {
       for (let r = 0; r < world.gridSize; r++) {
         for (let c = 0; c < world.gridSize; c++) {
           const b = world.grid[r][c].building;
@@ -571,6 +677,7 @@ function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: Seeded
           }
         }
       }
+      if (lastTown && battleType !== 'raid') territoryConsequence = `${target.name} sacked; ${defender.name} still holds its last town`;
     }
 
     const remPop = getClanPeople(world, defender.id).length;
@@ -582,13 +689,15 @@ function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: Seeded
   } else {
     defender.warsWon += 1;
     army.morale = Math.max(15, army.morale - 35);
-    defenderMoraleEnd = 84;
+    if (!eng) defenderMoraleEnd = Math.max(defenderMoraleEnd, 84);
     modifiers.push({
-      label: `Warband Rout (-35% Morale)`,
+      label: opts.siegeFailed ? 'Siege abandoned' : `Warband Rout (-35% Morale)`,
       effect: attacker.name,
       tone: 'negative',
     });
-    lootSummary = `${defender.name} held the line and routed the attackers`;
+    lootSummary = opts.siegeFailed
+      ? `${defender.name}'s walls held and the besiegers withdrew`
+      : `${defender.name} held the line and routed the attackers`;
   }
 
   if (attackerWon) {
@@ -612,11 +721,17 @@ function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: Seeded
   }
   const participants = [...army.warriorIds.map(id => world.people[id]), ...defWarriors].filter(Boolean);
   const wounded = participants.filter(p => p.alive && (army.damagedFolk?.includes(p.id) ||
-    rng.chance(attackerWon === (p.clanId === attacker.id) ? 0.18 : 0.4)));
-  for (const person of wounded) person.health = Math.max(1, person.health - rng.int(6, 18));
+    rng.chance(attackerWon === (p.clanId === attacker.id) ? 0.12 : 0.25)));
+  for (const person of wounded) if (!army.damagedFolk?.includes(person.id)) person.health = Math.max(1, person.health - rng.int(4, 12));
   const brave = participants.filter(p => p.traits.includes('Brave') || (p.alive && p.kills >= 3)).map(p => p.name);
   const landTilesChanged = world.grid.flat().filter((tile, index) =>
     tile.terrain !== 'river' && tile.terrain !== 'lake' && originalOwners[index] !== tile.ownerClanId).length;
+  const durationDays = world.totalDays - (army.engagementStarted ?? world.totalDays) + 1;
+  const phases = eng?.phaseLog.map((p) => ({ ...p }));
+  const story = opts.siegeFailed
+    ? `The ${WALL_TIERS[opts.siegeFailed.tier].name} of ${target.name} held for ${durationDays} day${durationDays === 1 ? '' : 's'}.`
+    : `${attackerWon ? attacker.name : defender.name} prevailed at the ${battleName} after ${durationDays} day${durationDays === 1 ? '' : 's'}` +
+      (phases ? ` (${phases.map((p) => PHASE_LABEL[p.phase].toLowerCase()).join(', ')})` : '') + '.';
   const report: BattleReport = {
     id: nextId(world, 'bat'),
     armyId: army.id,
@@ -636,14 +751,16 @@ function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: Seeded
     defenderClanId: defender.id,
     type: battleType,
     attackerCount: army.warriorIds.length + attCasualties.length,
-    defenderCount: defWarriors.length + defCasualties.length,
+    defenderCount: (eng ? defWarriors.length : forces.defWarriors.length) + defCasualties.length,
     attackerUnitType: army.unitType,
     defenderUnitType: defUnit,
     attackerLeaderName: attLeader ? `${attLeader.name} (${attLeader.traits[0]})` : undefined,
     defenderLeaderName: defLeader ? `${defLeader.name} (${defLeader.traits[0]})` : undefined,
     attackerMoraleEnd: Math.round(army.morale),
     defenderMoraleEnd,
-    durationDays: army.maxClashDays || 6,
+    durationDays,
+    phases,
+    siegeRoute,
     modifiers,
     diplomacyConsequence,
     territoryConsequence,
@@ -651,8 +768,20 @@ function resolveSettlementBattle(world: WorldState, army: ArmyGroup, rng: Seeded
     defenderCasualties: defCasualties,
     winnerClanId: attackerWon ? attacker.id : defender.id,
     lootSummary,
-    summary: `${attackerWon ? attacker.name : defender.name} prevailed at the ${battleName}. ${attCasualties.length + defCasualties.length} fell.`,
+    summary: `${story} ${attCasualties.length + defCasualties.length} fell.`,
   };
+
+  // The war ends once its goal is met, or once the claimant has been beaten off
+  if (goal && defender.alive && attacker.alive && (rel.state === 'war' || rel.state === 'blood_feud')) {
+    const outcome = advanceWarGoal(world, goal, report);
+    if (outcome.ended) {
+      const winner = world.clans[outcome.winnerId], loser = world.clans[outcome.loserId];
+      if (outcome.vassal) loser.vassalOfClanId = winner.id;
+      makePeace(world, winner.id, loser.id, loser.id, Math.min(15, Math.floor(loser.stockpile.gold * 0.3)), 8);
+      report.diplomacyConsequence = outcome.text;
+      addEvent(world, { category: 'diplomacy', title: `War's end: ${winner.name} and ${loser.name}`, description: outcome.text, clanId: winner.id });
+    }
+  }
 
   world.battleReports.unshift(report);
   if (world.battleReports.length > 40) world.battleReports.length = 40;

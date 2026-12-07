@@ -1,4 +1,5 @@
 import { findGridPath } from './pathfinding';
+import { chooseWarGoal } from './warGoals';
 import { checkBreakaways } from './realm';
 import { hasTouchingBorder, updateSettlementStages, updateTerritory } from './buildings';
 import { addEvent, getClanPeople, nextId } from './people';
@@ -363,7 +364,10 @@ export function declareWar(
     adjustRelationReason(rel, 'Betrayed active treaty', -40);
   }
 
-  if (rel.state !== 'war' && rel.state !== 'blood_feud') rel.warSince = world.year;
+  if (rel.state !== 'war' && rel.state !== 'blood_feud') {
+    rel.warSince = world.year;
+    rel.warGoal = chooseWarGoal(world, attackerId, defenderId, reasonLabel, rel.opinion - 25);
+  }
   rel.state = rel.opinion <= -70 ? 'blood_feud' : 'war';
   adjustRelationReason(rel, reasonLabel, -25);
   rel.lastActionYear = world.year;
@@ -395,6 +399,7 @@ export function makePeace(
   if (!clanA || !clanB) return;
 
   rel.state = 'tense';
+  rel.warGoal = undefined;
   rel.treaties.push({
     id: nextId(world, 'trt'),
     type: 'peace',
@@ -415,6 +420,7 @@ export function makePeace(
     ) {
       army.state = 'returning';
       army.siegeApproach = undefined;
+      army.siege = undefined;
       army.path = [];
       const origin = world.settlements[army.originSettlementId];
       if (origin) {

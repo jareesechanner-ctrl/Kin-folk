@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArmyGroup, BattleReport, WorldState } from '../sim/types';
-import { getBattleForces } from '../sim/war';
+import { getBattleForces, SIEGE_ROUTE_LABEL } from '../sim/war';
 
 export function BattleWatchPanel({ world, army, report, onLeave, onIntervene }: {
   world: WorldState;
@@ -25,7 +25,8 @@ export function BattleWatchPanel({ world, army, report, onLeave, onIntervene }: 
       <div className="flex justify-between items-start gap-2">
         <div>
           <h2 className="text-sm font-semibold">{report?.name ?? (place ? `Battle at ${place}` : 'Battle')}</h2>
-          <p className="text-xs text-amber-300 capitalize">{report ? 'Rout and aftermath' : army?.siegeWall ? 'Breach' : army?.battlePhase ?? 'Rally'}</p>
+          <p className="text-xs text-amber-300 capitalize">{report ? 'Rout and aftermath'
+            : army?.engagementPhase ?? (army?.siege ? `Siege: ${SIEGE_ROUTE_LABEL[army.siege.plan.route]} (day ${army.siege.day})` : army?.battlePhase ?? 'Rally')}</p>
         </div>
         <button type="button" onClick={onLeave} className="rounded border border-stone-500 px-2 py-1 text-xs">Leave battle</button>
       </div>
@@ -40,6 +41,13 @@ export function BattleWatchPanel({ world, army, report, onLeave, onIntervene }: 
       <p className="text-[11px] text-stone-300">
         {winner ? `${winner.name} prevailed` : edge === 50 ? 'Forces evenly matched' : `Current edge: ${edge > 50 ? attacker?.name : defender?.name}`}
       </p>
+      {!report && army?.engagement && <ul aria-label="Squad morale" className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] text-stone-300">
+        {army.engagement.squads.map((squad, i) => <li key={i} className="flex justify-between gap-1">
+          <span className="capitalize">{squad.side === 'attacker' ? attacker?.name : defender?.name} {squad.role}</span>
+          <span className={squad.routed ? 'text-red-400' : ''}>{squad.routed ? 'routed' : `${Math.round(squad.morale)}%`}</span>
+        </li>)}
+      </ul>}
+      {!report && army?.siege && <p className="text-[11px] text-stone-300">{army.siege.plan.reason}.</p>}
       <label className="flex items-center gap-2 text-xs">
         <input type="checkbox" checked={narration} onChange={e => setNarration(e.target.checked)} /> Battle narration
       </label>

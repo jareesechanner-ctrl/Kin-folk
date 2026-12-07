@@ -91,7 +91,7 @@ export function scoreSiegeOptions(input: SiegeInput): SiegePlanOption[] {
   const moraleDays = (drain: number, lossPerDay: number) =>
     Math.max(0, morale - SIEGE_BREAK_MORALE) / Math.max(0.1, drain + lossPerDay * MORALE_PER_FALLEN);
   const finish = (option: Omit<SiegePlanOption, 'score'>, perDay: number, feasibleDays: number) => {
-    let score = 100 - perDay * option.estDays - 150 * (option.estLosses / attackers);
+    let score = 100 - perDay * option.estDays - 110 * (option.estLosses / attackers);
     if (option.estDays > Math.min(SIEGE_MAX_DAYS, feasibleDays)) {
       score -= 80;
       option.reason += ' (the walls would outlast the army)';
@@ -133,11 +133,15 @@ export function scoreSiegeOptions(input: SiegeInput): SiegePlanOption[] {
   const starveDays = Math.ceil(Math.max(4, spare / blockadeDrain(input.townPop))) + 2;
   const sustain = input.attackerFood / Math.max(1, attackers * 0.3);
   const starveLoss = wallFirePerDay(defenders, camp.tier, camp.cover, 'starve');
-  finish({
+  // A blockade needs enough men to ring the walls and beat off sallies
+  const thin = attackers < defenders * 1.2;
+  if (thin) out.push({ route: 'starve', r: camp.r, c: camp.c, tier: camp.tier, estDays: starveDays, estLosses: 0,
+    score: -50, reason: 'Too few to ring the walls for a blockade' });
+  else finish({
     route: 'starve', r: camp.r, c: camp.c, tier: camp.tier, estDays: starveDays,
     estLosses: Math.round(starveDays * starveLoss * 10) / 10,
     reason: `Blockade the town and starve it out (stores last about ${starveDays} days)`,
-  }, 1.6, Math.min(sustain, moraleDays(siegeMoraleDrain(camp.tier, 'starve'), starveLoss)));
+  }, 2.2, Math.min(sustain, moraleDays(siegeMoraleDrain(camp.tier, 'starve'), starveLoss)));
 
   return out.sort((a, b) => b.score - a.score);
 }

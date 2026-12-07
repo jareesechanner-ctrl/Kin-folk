@@ -5,6 +5,8 @@ import { arrangeDynasticUnion, canFormDynasticUnion, getRelation } from '../src/
 import { findGridPath, stepAlongGridPath, tileMoveCost } from '../src/sim/pathfinding';
 import { stepPeopleDaily } from '../src/sim/people';
 import { checkBreakaways } from '../src/sim/realm';
+
+import { chooseWarGoal, CONQUEST_FROM_YEAR } from '../src/sim/warGoals';
 import { SeededRNG } from '../src/sim/rng';
 import { checkRealmUnification, stepDay } from '../src/sim/simulation';
 import type { BuildingType, TerrainType, WorldState } from '../src/sim/types';
@@ -125,7 +127,12 @@ test('an army halts at a defended choke, breaches at zero HP, and then reaches t
   assert.equal(wall.breached, true);
   assert.equal(army.c, 6);
   assert.equal(army.state, 'fighting');
-  // A last-town siege must transfer residents and all claims, even beyond the town's normal radius.
+  // A last-town siege in a war fought for conquest (Year 5 on) must transfer residents and all claims,
+  // even beyond the town's normal radius.
+  world.year = CONQUEST_FROM_YEAR;
+  const rel = getRelation(world, attacker.id, defender.id);
+  rel.state = 'war';
+  rel.warGoal = { ...chooseWarGoal(world, attacker.id, defender.id, '', -90), kind: 'conquest' };
   world.grid[0][6].ownerClanId = defender.id;
   for (const person of Object.values(world.people)) {
     if (person.clanId === defender.id) person.age = 10;

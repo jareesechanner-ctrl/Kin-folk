@@ -27,8 +27,8 @@ export function chooseWarGoal(world: WorldState, claimantId: string, targetId: s
   const claimant = world.clans[claimantId];
   const popA = clanPop(world, claimantId), popB = clanPop(world, targetId);
   let kind: WarGoalKind = 'humble';
-  if (/border|land|dispute/i.test(reason)) kind = 'border';
-  else if (/raid|hungry|plunder/i.test(reason)) kind = 'plunder';
+  if (/raid|hungry|plunder/i.test(reason)) kind = 'plunder';
+  else if (/border|land|dispute/i.test(reason)) kind = 'border';
   else if (opinion <= -70 && world.year >= CONQUEST_FROM_YEAR && popA >= popB * 1.6) kind = 'conquest';
   else if ((claimant?.temperament.aggression ?? 0) >= 60 && popA >= popB * 1.3) kind = 'subjugate';
   return {

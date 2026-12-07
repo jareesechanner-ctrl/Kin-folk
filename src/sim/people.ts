@@ -1,6 +1,7 @@
 import { errandFor, townSpotFor } from './errands';
 import { closeFoodSeason, FOOD_PER_PERSON_PER_DAY, hasFoodSurplus, recordFoodEaten, recordFoodProduced } from './growth';
 import { canCloseFortification } from './buildings';
+import { postJobBoard, siteSlots, staffJobBoard } from './jobBoard';
 import { markLogged } from './forest';
 import {
   ALL_TRAITS,
@@ -248,12 +249,8 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
     }
   }
 
-  let assignedBuilders = 0;
-  let assignedFarmers = 0;
-  let assignedClearers = 0;
-  const maxBuilders = unfinished.length > 0 ? Math.min(4, Math.max(2, unfinished.length * 2)) : 0;
-  const maxClearers = clearingSites.length > 0 ? Math.min(3, clearingSites.length * 2) : 0;
-
+  // Free adults go to the Job Board (jobBoard.ts); whoever is left after its quotas takes an ordinary trade
+  const pool: Person[] = [];
   let houseIdx = 0;
   for (const p of members) {
     const s = world.settlements[p.settlementId];
@@ -300,54 +297,40 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
       continue;
     }
     if (p.job === 'wizard') p.job = 'farmer'; // the workshop is gone: back to ordinary work below
+    pool.push(p);
+  }
 
-    // Land clearing crew (woodcutters/builders) when Clear Land tasks are active
-    if (clearingSites.length > 0 && assignedClearers < maxClearers) {
-      const target = clearingSites[assignedClearers % clearingSites.length];
-      p.job = world.grid[target.r][target.c].terrain === 'forest' ? 'woodcutter' : 'builder';
-      p.workTile = { r: target.r, c: target.c };
-      assignedClearers++;
-      continue;
-    }
+  const capital = Object.values(world.settlements).find((st) => st.clanId === clan.id && st.isCapital) ||
+    Object.values(world.settlements).find((st) => st.clanId === clan.id);
+  const home = capital ? { r: capital.centerR, c: capital.centerC } : (members[0].homeTile ?? members[0].pos);
+  const fields = clanBuildings.filter((b) => b.stage === 'complete' && b.type === 'farm');
+  const board = postJobBoard({
+    clan,
+    season: world.season,
+    totalDays: world.totalDays,
+    pop: members.length,
+    adults: pool.length,
+    farmersNow: pool.filter((p) => p.job === 'farmer').length,
+    farms: fields.map((b) => ({ r: b.r, c: b.c })),
+    granaries: clanBuildings.filter((b) => b.stage === 'complete' && b.type === 'granary').length,
+    sites: unfinished.map((b) => ({
+      r: b.r, c: b.c,
+      slots: siteSlots(b, canCloseFortification(world, b)),
+      // Homes and breached walls first, then whatever is nearest done
+      priority: (BUILDINGS[b.type].housing > 0 ? 30 : 0) + (b.breached ? 40 : 0) + b.progress / 5,
+    })),
+    clearings: clearingSites,
+    lumber: lumber.map((b) => ({ r: b.r, c: b.c })),
+    warPosts: barracks.map((b) => ({ r: b.r, c: b.c })),
+    home,
+    atWar: !!clan.plan?.atWar,
+    warBudget: clan.plan?.warBudget ?? 0,
+  });
+  clan.jobBoard = board;
+  const { rest } = staffJobBoard(world, board, pool);
 
-    // Food crisis first: no building crew may leave the fields empty while the granary runs dry
-    if (clan.stockpile.food < members.length * 6 && farms.length > 0 && assignedFarmers < Math.max(2, Math.ceil(members.length / 4))) {
-      const f = farms[assignedFarmers % farms.length];
-      p.job = 'farmer';
-      p.workTile = { r: f.r, c: f.c };
-      assignedFarmers++;
-      continue;
-    }
-
-    // Builders if construction is pending (a few extra hands may stay on, never the whole clan)
-    if (unfinished.length > 0 && (assignedBuilders < maxBuilders ||
-        ((p.job === 'builder' || rng.chance(0.25)) && assignedBuilders < maxBuilders + 2))) {
-      const target = unfinished[assignedBuilders % unfinished.length];
-      p.job = 'builder';
-      p.workTile = { r: target.r, c: target.c };
-      assignedBuilders++;
-      continue;
-    }
-
-    // Food crisis priority
-    const lowFood = clan.stockpile.food < members.length * 6;
-    const foodSites = [...farms, ...markets];
-    if (lowFood && foodSites.length > 0 && rng.chance(0.65)) {
-      const f = rng.pick(foodSites);
-      p.job = f.type === 'docks' || f.type === 'market' ? 'trader' : 'farmer';
-      p.workTile = { r: f.r, c: f.c };
-      continue;
-    }
-
-    // Timber shortage priority
-    const lowWood = clan.stockpile.wood < members.length * 3;
-    if (lowWood && lumber.length > 0 && rng.chance(0.45)) {
-      const l = rng.pick(lumber);
-      p.job = 'woodcutter';
-      p.workTile = { r: l.r, c: l.c };
-      continue;
-    }
-
+  for (const p of rest) {
+    const s = world.settlements[p.settlementId];
     // Pick weighted role based on available buildings & clan way of life
     const roleOptions: { item: { job: PersonJob; tile: { r: number; c: number } }; weight: number }[] = [];
     if (farms.length > 0) {
@@ -377,10 +360,6 @@ export function assignJobsAndWorkplaces(world: WorldState, clan: Clan, rng: Seed
     if (temples.length > 0) {
       const tp = rng.pick(temples);
       roleOptions.push({ item: { job: 'priest', tile: { r: tp.r, c: tp.c } }, weight: 8 + clan.temperament.piety * 0.25 });
-    }
-    if (barracks.length > 0) {
-      const br = rng.pick(barracks);
-      roleOptions.push({ item: { job: 'warrior', tile: { r: br.r, c: br.c } }, weight: 10 + clan.temperament.aggression * 0.22 });
     }
     if (workshops.length > 0) {
       const ws = rng.pick(workshops);

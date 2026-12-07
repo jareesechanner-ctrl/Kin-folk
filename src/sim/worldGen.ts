@@ -19,7 +19,7 @@ import { addEvent, assignJobsAndWorkplaces, createPerson, nextId } from './peopl
 import { SeededRNG } from './rng';
 import { pickStorySeedForRng, storySeedById, storyStarterDrafts } from './storySeeds';
 import { openMountainPasses } from './terrainRules';
-import { chooseBlueprint } from './townBlueprints';
+import { chooseBlueprint, TEMPLATES, type TemplateId } from './townBlueprints';
 import { BaseMapSpec, baseMapForStory, blueprintCell, isChannel, oreLodes, toGrid } from './baseMaps';
 import {
   Clan,
@@ -526,6 +526,19 @@ export function foundClanAt(
   world.settlements[setId] = settlement;
   // The town's layout template, stamped round the Keep as reserved zones
   settlement.blueprint = chooseBlueprint(world, clan, r, c, rng);
+  // A plan whose streets the ground cuts short (water, rock, a neighbour's land) is swapped for the plan and turn
+  // that lays the most, so every town opens with its plaza and avenues
+  if (foundingStreets(world, settlement).length < 6) {
+    let best = { bp: settlement.blueprint, n: foundingStreets(world, settlement).length };
+    for (const template of Object.keys(TEMPLATES) as TemplateId[]) {
+      for (const rot of [0, 1, 2, 3] as const) {
+        settlement.blueprint = { template, rot };
+        const n = foundingStreets(world, settlement).length;
+        if (n > best.n) best = { bp: { template, rot }, n };
+      }
+    }
+    settlement.blueprint = best.bp;
+  }
 
   ensureStarterGroveNear(world, r, c, rng);
 

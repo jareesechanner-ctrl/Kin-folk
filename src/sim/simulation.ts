@@ -156,7 +156,8 @@ export function stepSeason(world: WorldState, rng: SeededRNG) {
     assignJobsAndWorkplaces(world, clan, rng);
     evaluateClanAi(world, clan, rng);
     considerExpeditions(world, clan, rng);
-    const trunk = stepTrunkRoad(world, clan, rng);
+    // The Realm road is one of the planner's goals: a clan works on it while it has a seat left to join
+    const trunk = clan.plan?.goals.some((g) => g.id === 'realm_road') ? stepTrunkRoad(world, clan, rng) : { kind: 'idle' as const };
     if (trunk.kind === 'blocked') raiseLandDispute(world, clan.id, trunk.ownerId, { r: trunk.r, c: trunk.c }, 'road', rng);
 
     // Record population history & annual economic snapshot at year rollover (Spring)

@@ -55,6 +55,12 @@ export const WALL_TIERS: Record<
     name: string;
     defenseBonus: number;
     maxHp: number;
+    /** Divides ram and pick damage: how stubbornly a section holds under assault. */
+    siegeHardness: number;
+    /** How much harder ladders are against it; null means it cannot be scaled (razor wire, sheer concrete). */
+    ladderDifficulty: number | null;
+    /** Arrows and shot from the wall walk, per defender, per day of siege. */
+    wallFire: number;
     upgradeCost: Partial<ResourceStockpile>;
     description: string;
   }
@@ -64,6 +70,9 @@ export const WALL_TIERS: Record<
     name: 'Timber Palisade',
     defenseBonus: 22,
     maxHp: 160,
+    siegeHardness: 1,
+    ladderDifficulty: 1,
+    wallFire: 0.035,
     upgradeCost: {},
     description: 'Sharpened oak stakes that block all traffic until breached.',
   },
@@ -72,6 +81,9 @@ export const WALL_TIERS: Record<
     name: 'Stone Wall',
     defenseBonus: 38,
     maxHp: 280,
+    siegeHardness: 1.5,
+    ladderDifficulty: 1.6,
+    wallFire: 0.045,
     upgradeCost: { stone: 18, wood: 6 },
     description: 'Mortared granite battlements resistant to raids and fire.',
   },
@@ -80,6 +92,9 @@ export const WALL_TIERS: Record<
     name: 'Fortified Wall',
     defenseBonus: 56,
     maxHp: 420,
+    siegeHardness: 2.2,
+    ladderDifficulty: 2.6,
+    wallFire: 0.055,
     upgradeCost: { stone: 28, iron: 6, gold: 8 },
     description: 'Reinforced stone ramparts with towers and iron bracing.',
   },
@@ -88,6 +103,9 @@ export const WALL_TIERS: Record<
     name: 'Concrete Blast Wall',
     defenseBonus: 72,
     maxHp: 560,
+    siegeHardness: 3.4,
+    ladderDifficulty: null,
+    wallFire: 0.07,
     upgradeCost: { stone: 30, iron: 10, gold: 10 },
     description: 'Poured concrete barriers behind sandbags and razor wire, with pillbox bunkers at the corners.',
   },

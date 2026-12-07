@@ -357,6 +357,44 @@ export interface ClanThinkingItem {
   category: 'economy' | 'expansion' | 'diplomacy' | 'war' | 'culture';
 }
 
+export type ClanGoalId =
+  | 'seat' | 'housing' | 'food' | 'era' | 'industry' | 'defence' | 'civic' | 'learning' | 'martial' | 'faith'
+  | 'streets' | 'realm_road' | 'realm' | 'war' | 'trade' | 'expansion';
+
+export interface ClanPlan {
+  totalDays: number;
+  /** Goals ranked by utility, highest first. */
+  goals: { id: ClanGoalId; utility: number; method: string }[];
+  /** Share of the clan's working adults the war goal may draw as warriors (0..0.45). */
+  warBudget: number;
+  /** At war or in blood feud with someone. */
+  atWar: boolean;
+}
+
+export type BoardRole = 'farmer' | 'builder' | 'clearer' | 'warrior' | 'woodcutter';
+
+export interface WorkOrder {
+  role: BoardRole;
+  r: number;
+  c: number;
+  /** Hands this site can use. */
+  slots: number;
+  filled: number;
+}
+
+export interface JobBoard {
+  totalDays: number;
+  adults: number;
+  quotas: Record<BoardRole, { min: number; max: number }>;
+  orders: WorkOrder[];
+  /** One season of eating for the whole clan; below this the farms may not be stripped. */
+  seasonReserve: number;
+  /** Food the clan eats each day. */
+  dailyNeed: number;
+  /** Guardrails that bit this time, for the inspector and tests. */
+  guards: string[];
+}
+
 export interface RulerHistoryEntry {
   personId: string;
   name: string;
@@ -418,6 +456,10 @@ export interface Clan {
   relics?: string[];
   /** A famine has been announced and has not lifted yet. */
   inFamine?: boolean;
+  /** The planner's latest ranked goals and war budget (see clanPlanner.ts). */
+  plan?: ClanPlan;
+  /** The latest work orders and role quotas posted for the clan's folk (see jobBoard.ts). */
+  jobBoard?: JobBoard;
   yearlyStats: YearlyClanStat[];
   weaponTier: number; // 0..3
   weaponProgress: number; // 0..100
@@ -463,6 +505,8 @@ export interface DiplomaticRelation {
   lastActionYear: number;
   /** Year the current war began. */
   warSince?: number;
+  /** What the side that declared the war is fighting for; the war ends once it is met (or repelled). */
+  warGoal?: WarGoal;
   /** A land pact or Blood Pact let each clan's roads cross the other's land. */
   openBorders?: boolean;
   /** Sealed by a dispute marriage. */
@@ -497,6 +541,83 @@ export type ArmyUnitType =
   | 'Armoured Warriors';
 
 export type BattlePhase = 'rally' | 'volley' | 'clash' | 'rout';
+
+/** The phases of a multi-day engagement. The map renderer still reads the older BattlePhase. */
+export type EngagementPhase = 'approach' | 'skirmish' | 'melee' | 'rout' | 'pursuit';
+export type BattleSide = 'attacker' | 'defender';
+export type SquadRoleName = 'vanguard' | 'archers' | 'cavalry' | 'wizards' | 'commander';
+
+/** One bannered squad on the field, with its own morale. */
+export interface SquadMorale {
+  side: BattleSide;
+  role: SquadRoleName;
+  ids: string[];
+  startCount: number;
+  morale: number; // 0..100
+  routed: boolean;
+}
+
+/** How the attackers got at the defenders. */
+export type EngagementEntry = 'field' | 'breach' | 'gate' | 'escalade' | 'starve';
+
+export interface Engagement {
+  phase: EngagementPhase;
+  /** Days fought so far, and days in the current phase. */
+  day: number;
+  phaseDay: number;
+  entry: EngagementEntry;
+  squads: SquadMorale[];
+  /** Fractional casualties owed to each side (kept so small daily damage still adds up). */
+  pending: Record<BattleSide, number>;
+  routedSide?: BattleSide;
+  done?: boolean;
+  phaseLog: { phase: EngagementPhase; day: number }[];
+}
+
+/** The routes into a walled town. */
+export type SiegeRoute = 'gate' | 'breach' | 'escalade' | 'starve';
+
+export interface SiegePlanOption {
+  route: SiegeRoute;
+  /** The wall or gate piece the plan works on (the camp for a starve-out). */
+  r: number;
+  c: number;
+  tier: 1 | 2 | 3 | 4;
+  score: number;
+  estDays: number;
+  estLosses: number;
+  reason: string;
+}
+
+export interface SiegeState {
+  plan: SiegePlanOption;
+  /** The open tile beside the piece where the attackers work from. */
+  stand?: { r: number; c: number };
+  startedDay: number;
+  day: number;
+  ladderTries: number;
+  /** Siege day the current plan began (ladders take a day to build). */
+  planStartDay: number;
+  /** Fractional wall-fire casualties owed to the attackers. */
+  pendingLoss: number;
+  replanDay: number;
+}
+
+export type WarGoalKind = 'plunder' | 'humble' | 'border' | 'subjugate' | 'conquest';
+
+export interface WarGoal {
+  kind: WarGoalKind;
+  claimantId: string;
+  targetId: string;
+  label: string;
+  /** Victories the claimant needs (subjugation also needs one siege among them). */
+  needed: number;
+  wins: number;
+  siegeWins: number;
+  /** Battles the target won against the claimant; two and the claimant gives up. */
+  repelled: number;
+  sinceDay: number;
+}
 
 export interface WatchtowerVolley {
   towerR: number;
@@ -535,6 +656,15 @@ export interface ArmyGroup {
   volleyHits?: { side: 'attacker' | 'defender'; personId: string }[];
   brokenDefences?: string[];
   breachTile?: { r: number; c: number; day: number };
+  /** The multi-day engagement once the lines meet. */
+  engagement?: Engagement;
+  engagementPhase?: EngagementPhase;
+  /** The siege plan and its progress while the army works on a wall ring. */
+  siege?: SiegeState;
+  /** How the way into the town was opened, carried from the siege to the engagement. */
+  entryRoute?: EngagementEntry;
+  /** Everyone who fell, in the siege and the engagement, for the report. */
+  fallen?: { id: string; name: string; role: string; side: BattleSide }[];
   battleAid?: number;
   battleStormDays?: number;
   clashTimer: number;
@@ -576,6 +706,9 @@ export interface BattleReport {
   attackerMoraleEnd?: number;
   defenderMoraleEnd?: number;
   durationDays?: number;
+  /** The engagement's phases, with the day each began. */
+  phases?: { phase: EngagementPhase; day: number }[];
+  siegeRoute?: SiegeRoute;
   modifiers?: BattleModifier[];
   diplomacyConsequence?: string;
   territoryConsequence?: string;

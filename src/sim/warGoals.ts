@@ -1,0 +1,79 @@
+// War goals: every war is fought for something, and ends once that is won (or the claimant is beaten off).
+//   plunder    a hungry raid: one won fight with loot
+//   border     a Border Siege over disputed land: one won fight (the land disputes then take the land)
+//   humble     the default: two won fights teach the rival a lesson
+//   subjugate  a much stronger, aggressive clan: two wins, one of them a siege, and the rival becomes a vassal
+//   conquest   a blood feud in an established realm: only this goal lets a clan's last town be annexed
+// The defender ends the war by beating the claimant off twice.
+import type { BattleReport, DiplomaticRelation, WarGoal, WarGoalKind, WorldState } from './types';
+
+/** Conquest of a clan's last settlement waits until the realm is established. */
+export const CONQUEST_FROM_YEAR = 5;
+const REPELS_TO_END = 2;
+
+const GOAL_LABEL: Record<WarGoalKind, string> = {
+  plunder: 'Plunder their stores',
+  border: 'Take the disputed border land',
+  humble: 'Humble them in battle',
+  subjugate: 'Make them a vassal',
+  conquest: 'Conquer them outright',
+};
+
+const clanPop = (world: WorldState, clanId: string) =>
+  Object.values(world.people).filter((p) => p.alive && p.clanId === clanId).length;
+
+/** What the declaring clan fights for, from the reason for war and the balance of strength. */
+export function chooseWarGoal(world: WorldState, claimantId: string, targetId: string, reason: string, opinion: number): WarGoal {
+  const claimant = world.clans[claimantId];
+  const popA = clanPop(world, claimantId), popB = clanPop(world, targetId);
+  let kind: WarGoalKind = 'humble';
+  if (/border|land|dispute/i.test(reason)) kind = 'border';
+  else if (/raid|hungry|plunder/i.test(reason)) kind = 'plunder';
+  else if (opinion <= -70 && world.year >= CONQUEST_FROM_YEAR && popA >= popB * 1.6) kind = 'conquest';
+  else if ((claimant?.temperament.aggression ?? 0) >= 60 && popA >= popB * 1.3) kind = 'subjugate';
+  return {
+    kind, claimantId, targetId, label: GOAL_LABEL[kind],
+    needed: kind === 'humble' || kind === 'subjugate' ? 2 : kind === 'conquest' ? 99 : 1,
+    wins: 0, siegeWins: 0, repelled: 0, sinceDay: world.totalDays,
+  };
+}
+
+/** The relation's war goal, created on the spot for wars that began before goals existed. */
+export function warGoalOf(world: WorldState, rel: DiplomaticRelation, attackerId: string, defenderId: string): WarGoal {
+  if (!rel.warGoal) rel.warGoal = chooseWarGoal(world, attackerId, defenderId, '', rel.opinion);
+  return rel.warGoal;
+}
+
+/** May this war take the defender's last town? */
+export function goalAllowsConquest(goal: WarGoal | undefined, world: WorldState): boolean {
+  return goal?.kind === 'conquest' && world.year >= CONQUEST_FROM_YEAR;
+}
+
+export type WarGoalOutcome = { ended: false } | {
+  ended: true;
+  winnerId: string;
+  loserId: string;
+  vassal: boolean;
+  text: string;
+};
+
+/** Count a finished battle toward the war goal and say whether the war is over. */
+export function advanceWarGoal(world: WorldState, goal: WarGoal, report: BattleReport): WarGoalOutcome {
+  const pair = [report.attackerClanId, report.defenderClanId];
+  if (!pair.includes(goal.claimantId) || !pair.includes(goal.targetId)) return { ended: false };
+  const claimant = world.clans[goal.claimantId], target = world.clans[goal.targetId];
+  if (report.winnerClanId === goal.claimantId) {
+    goal.wins++;
+    if (report.type === 'siege') goal.siegeWins++;
+  } else if (report.winnerClanId === goal.targetId) {
+    goal.repelled++;
+  }
+  if (goal.repelled >= REPELS_TO_END) {
+    return { ended: true, winnerId: goal.targetId, loserId: goal.claimantId, vassal: false,
+      text: `${target?.name} beat off ${claimant?.name} twice; the war to ${goal.label.toLowerCase()} is abandoned.` };
+  }
+  const met = goal.kind === 'subjugate' ? goal.wins >= goal.needed && goal.siegeWins >= 1 : goal.wins >= goal.needed;
+  if (!met) return { ended: false };
+  return { ended: true, winnerId: goal.claimantId, loserId: goal.targetId, vassal: goal.kind === 'subjugate',
+    text: `${claimant?.name} achieved its war goal (${goal.label.toLowerCase()}) against ${target?.name}.` };
+}

@@ -15,6 +15,7 @@ import {
 import { nextEraProblem, eraOf, maxWallTier } from './eras';
 import { chooseBlueprint, homeZone, zoneAt } from './townBlueprints';
 import { raiseLandDispute } from './landDisputes';
+import { bedsShortFor, buildQueue, planClan } from './clanPlanner';
 import { landClaimableBy, vacantTownSites } from './lifecycle';
 import { BUILDINGS, SETTLEMENT_NAMES, STAGE_ORDER, TERRAIN_INFO } from './constants';
 import { declareWar, distanceBetweenClans, getRelation } from './diplomacy';
@@ -133,189 +134,18 @@ export function evaluateClanAi(world: WorldState, clan: Clan, rng: SeededRNG) {
   if (pop === 0) return;
 
   const t = clan.temperament;
-  const leader = clan.leaderId ? world.people[clan.leaderId] : null;
-  const housing = countClanHousing(world, clan.id);
   const settlements = Object.values(world.settlements).filter((s) => s.clanId === clan.id);
   const capital = settlements.find((s) => s.isCapital) || settlements[0];
   if (!capital) return;
 
   const foodPerCap = clan.stockpile.food / Math.max(1, pop);
+  const housing = countClanHousing(world, clan.id);
   const crowded = pop >= housing - 1;
-  const rich = clan.stockpile.gold >= 45 && clan.stockpile.stone >= 25;
 
-  // Build candidate goals weighted by temperament + culture + needs
-  const goals: ClanThinkingItem[] = [];
-
-  // 1. Food need
-  if (foodPerCap < 5 || world.season === 'Autumn') {
-    if (t.aggression >= 60 && t.openness < 45) {
-      goals.push({
-        goal: 'Raid neighbours for grain',
-        reason: `Food tight (${Math.round(clan.stockpile.food)}), Aggression ${t.aggression}, insular (${t.openness})`,
-        priority: 82 + (5 - Math.min(5, foodPerCap)) * 4,
-        category: 'war',
-      });
-    } else if (t.openness >= 60) {
-      goals.push({
-        goal: 'Secure food via trade & farms',
-        reason: `Low reserves (${Math.round(clan.stockpile.food)}), Openness ${t.openness}, ${clan.culture.wayOfLife}`,
-        priority: 80 + (5 - Math.min(5, foodPerCap)) * 4,
-        category: 'economy',
-      });
-    } else {
-      goals.push({
-        goal: 'Expand farms & granaries',
-        reason: `${world.season === 'Autumn' ? 'Winter approaching' : 'Food running low'}, Industry ${t.industry}`,
-        priority: 78 + (5 - Math.min(5, foodPerCap)) * 4,
-        category: 'economy',
-      });
-    }
-  }
-
-  // 2. Crowded / Expansion
-  if (crowded) {
-    const dir = rng.pick(['east', 'north', 'west', 'south']);
-    if (t.ambition >= 60 && settlements.length < 2 && pop >= 18) {
-      goals.push({
-        goal: `Found new outpost (${dir})`,
-        reason: `Crowded (${pop}/${housing} beds), Ambition ${t.ambition}, fertile frontier`,
-        priority: 75 + Math.round(t.ambition * 0.2),
-        category: 'expansion',
-      });
-    } else {
-      goals.push({
-        goal: 'Build new cottages',
-        reason: `Town crowded (${pop}/${housing} beds), ${clan.culture.values} focus`,
-        priority: 76,
-        category: 'economy',
-      });
-    }
-  }
-
-  // 3. War / Grudge / Hot-headed leader
-  const enemies = Object.values(world.clans).filter((other) => {
-    if (!other.alive || other.id === clan.id) return false;
-    const rel = getRelation(world, clan.id, other.id);
-    return rel.state === 'war' || rel.state === 'blood_feud' || rel.opinion <= -35;
-  });
-
-  if (enemies.length > 0) {
-    const foe = enemies[0];
-    const rel = getRelation(world, clan.id, foe.id);
-    const hotLeader = leader?.traits.includes('Hot-headed') || leader?.traits.includes('Brave');
-    goals.push({
-      goal: rel.state === 'war' || rel.state === 'blood_feud' ? `Press war against ${foe.name}` : `Avenge slight from ${foe.name}`,
-      reason: `Opinion ${rel.opinion}, Loyalty ${t.loyalty}, ${hotLeader ? `${leader?.name} is ${leader?.traits[0]}` : `Aggression ${t.aggression}`}`,
-      priority: (rel.state === 'war' ? 88 : 66) + Math.round(t.aggression * 0.2) + (hotLeader ? 12 : 0),
-      category: 'war',
-    });
-  } else if (leader?.traits.includes('Hot-headed') && t.aggression > 50) {
-    goals.push({
-      goal: 'Drill levies & test borders',
-      reason: `Chief ${leader.name} is Hot-headed, Aggression ${t.aggression}`,
-      priority: 64,
-      category: 'war',
-    });
-  }
-
-  // 4. Wealth / Piety / Culture
-  if (rich) {
-    if (t.piety >= 60 || clan.culture.values === 'Faith') {
-      goals.push({
-        goal: 'Raise sacred temple or monument',
-        reason: `Treasury rich (${Math.round(clan.stockpile.gold)}g), Piety ${t.piety}`,
-        priority: 70,
-        category: 'culture',
-      });
-    } else if (t.aggression >= 65) {
-      goals.push({
-        goal: 'Arm warriors at the forge',
-        reason: `Surplus wealth (${Math.round(clan.stockpile.gold)}g), Aggression ${t.aggression}`,
-        priority: 72,
-        category: 'war',
-      });
-    } else {
-      goals.push({
-        goal: 'Build market & workshop',
-        reason: `Prosperous coffers, Industry ${t.industry}, Values: ${clan.culture.values}`,
-        priority: 68,
-        category: 'economy',
-      });
-    }
-  }
-
-  // 5. Border tension, Clear Land, or Unite the Realm ambition
-  let activeClearings = 0;
-  let openGrassNearby = 0;
-  let borderWallsCount = 0;
-  for (let dr = -3; dr <= 3; dr++) {
-    for (let dc = -3; dc <= 3; dc++) {
-      const tile = world.grid[capital.centerR + dr]?.[capital.centerC + dc];
-      if (!tile) continue;
-      if (tile.clearingTask?.clanId === clan.id) activeClearings++;
-      if (tile.terrain === 'grassland' && !tile.building) openGrassNearby++;
-      if (tile.building?.clanId === clan.id && tile.building.type === 'wall') borderWallsCount++;
-    }
-  }
-
-  if (activeClearings > 0 || (openGrassNearby < 4 && pop >= 12)) {
-    goals.push({
-      goal: activeClearings > 0 ? 'Clear forest & marsh for farmland' : 'Plan land clearing for new districts',
-      reason: `${openGrassNearby} open plots near ${capital.name}; yields timber & space for farms`,
-      priority: 74,
-      category: 'expansion',
-    });
-  }
-
-  const tenseOrBorder = Object.values(world.clans).some((other) => {
-    if (!other.alive || other.id === clan.id) return false;
-    const rel = getRelation(world, clan.id, other.id);
-    return (
-      hasTouchingBorder(world, clan.id, other.id) ||
-      rel.state === 'tense' ||
-      rel.state === 'rival' ||
-      rel.state === 'war' ||
-      rel.state === 'blood_feud'
-    );
-  });
-
-  if (tenseOrBorder || t.openness < 45) {
-    goals.push({
-      goal: borderWallsCount > 0 ? 'Upgrade walls & border watchtowers' : 'Fortify borders with palisades & towers',
-      reason: tenseOrBorder
-        ? `Rival borders press near ${capital.name}; walls block raiders until breached`
-        : `Insular spirit (Openness ${t.openness}), guarding homeland`,
-      priority: tenseOrBorder ? 77 : 62,
-      category: 'war',
-    });
-  } else if (t.openness >= 60) {
-    goals.push({
-      goal: 'Seek trade pacts & dynastic union',
-      reason: `Welcoming culture (Openness ${t.openness}), ${clan.culture.wayOfLife}`,
-      priority: 63,
-      category: 'diplomacy',
-    });
-  }
-
-  if (t.ambition > 60 && Object.values(world.clans).filter((c) => c.alive).length > 1) {
-    goals.push({
-      goal: t.aggression >= 55 ? 'Unite the Realm by conquest' : 'Unite the Realm by dynastic union',
-      reason: `High Ambition (${t.ambition}) drives ${clan.name} toward realm hegemony`,
-      priority: 100,
-      category: t.aggression >= 55 ? 'war' : 'diplomacy',
-    });
-  }
-
-  // 6. Industry baseline
-  goals.push({
-    goal: `Gather ${clan.culture.wayOfLife === 'Miners' ? 'ore & stone' : 'timber & winter stores'}`,
-    reason: `${clan.culture.wayOfLife} tradition, Industry ${t.industry}`,
-    priority: 48 + Math.round(t.industry * 0.15),
-    category: 'economy',
-  });
-
-  goals.sort((a, b) => b.priority - a.priority);
-  clan.thinking = goals.slice(0, 3);
+  // Upper layer: the planner ranks the clan's goals by utility; the top three are what its folk see it thinking
+  const { goals } = planClan(world, clan, capital);
+  clan.thinking = goals.slice(0, 3).map((g) => g.thought);
+  const goal = (id: string) => goals.find((g) => g.id === id);
 
   // Execute actions!
   if (clan.selfBuild) {
@@ -324,7 +154,7 @@ export function evaluateClanAi(world: WorldState, clan: Clan, rng: SeededRNG) {
   }
 
   // Dispatch real trade caravans when a friendly/neutral partner exists and clan has surplus goods
-  if (rng.chance(0.45)) {
+  if (rng.chance(0.3 + t.openness / 250 + (goal('food')?.method === 'trade' ? 0.2 : 0))) {
     const partners = Object.values(world.clans).filter((other) => {
       if (!other.alive || other.id === clan.id) return false;
       const rel = getRelation(world, clan.id, other.id);
@@ -361,10 +191,10 @@ export function evaluateClanAi(world: WorldState, clan: Clan, rng: SeededRNG) {
 
   // Clans do not march out once war has thinned their fighting-age adults below ten; they hold the walls instead
   const fighters = getClanPeople(world, clan.id).filter((p) => p.age >= 16 && p.age <= 55).length;
-  if (atWarWith.length > 0 && fighters >= 10 && rng.chance(0.55)) {
+  if (atWarWith.length > 0 && goal('war')?.method === 'press' && fighters >= 10 && rng.chance(0.55)) {
     const target = rng.pick(atWarWith);
     launchArmy(world, clan, target, 'battle', rng);
-  } else if (t.aggression >= 68 && foodPerCap < 4 && fighters >= 10 && rng.chance(0.28)) {
+  } else if (goal('food')?.method === 'raid' && foodPerCap < 4 && fighters >= 10 && rng.chance(0.28)) {
     // Hungry aggressive raid
     const targets = Object.values(world.clans).filter((other) => other.alive && other.id !== clan.id);
     if (targets.length > 0) {
@@ -475,16 +305,14 @@ export function executeSelfBuild(
     if (old) upgradeWall(world, old.r, old.c, false);
   }
 
-  // Work toward the next era: whatever milestone is missing goes to the front of the build queue
-  const milestone = nextEraProblem(world, clan) ?? '';
-  const desiredQueue: BuildingType[] = [];
-  // Demand layer: housing pressure. Beds for the people the clan has, room to grow, and the head-count the next
-  // era asks for, so a clan short of beds builds homes before anything else
-  const eraPopNeed = ({ 1: 15, 2: 30, 3: 50, 4: 0 } as const)[eraOf(clan)];
-  const bedsShort = Math.max(0, pop + 3 + Math.ceil(pop * 0.1) - housing, Math.min(eraPopNeed, pop + 8) - housing);
-  if (bedsShort > 0) desiredQueue.push('house');
+  // Upper layer: the planner's goals, in utility order, give the build queue (homes, fields, era milestones,
+  // industry, defences, civic works, streets); the demand layer below sells surplus and buys stone for it
+  const { ctx, goals } = planClan(world, clan, capital);
+  const milestone = ctx.milestone;
+  const bedsShort = bedsShortFor(ctx);
+  const desiredQueue: BuildingType[] = buildQueue(goals);
   // Idle surplus: timber and grain piled far past what the clan needs are sold at its market for gold (which
-  // buys stone), or the clan raises a market to sell them
+  // buys stone)
   const woodTarget = 40 + pop * 3;
   if (clan.stockpile.wood > woodTarget * 3 || clan.stockpile.food > pop * 40) {
     if (counts.market && (clan.lastSurplusSaleSeason ?? -1) !== world.totalDays) {
@@ -503,8 +331,6 @@ export function executeSelfBuild(
           clanId: clan.id, r: capital.centerR, c: capital.centerC,
         });
       }
-    } else if (!counts.market) {
-      desiredQueue.push('market');
     }
   }
   // A clan with no rock of its own buys cut stone through its market, carted in from distant quarries
@@ -514,17 +340,13 @@ export function executeSelfBuild(
     const load = Math.min(30, Math.floor((clan.stockpile.gold - 20) / 2));
     clan.stockpile.gold -= load * 2;
     clan.stockpile.stone += load;
-    const seat = capital;
     addEvent(world, {
       category: 'clan',
       title: `${clan.name} buys stone`,
-      description: `Ox wagons bring ${load} cut stone to ${seat.name}'s market, paid for with ${load * 2} gold.`,
-      clanId: clan.id, r: seat.centerR, c: seat.centerC,
+      description: `Ox wagons bring ${load} cut stone to ${capital.name}'s market, paid for with ${load * 2} gold.`,
+      clanId: clan.id, r: capital.centerR, c: capital.centerC,
     });
   }
-  // No quarry and no stone: a market is the way to get it
-  if (/stone walls|schoolhouse|scriptorium/.test(milestone) && clan.stockpile.stone < 18 && !counts.quarry &&
-      !counts.market) desiredQueue.push('quarry', 'market');
   if (/stone walls/.test(milestone)) {
     const wallTiles = world.grid.flat().filter((tl) => tl.building?.clanId === clan.id &&
       (tl.building.type === 'wall' || tl.building.type === 'gatehouse') && tl.building.stage === 'complete');
@@ -533,58 +355,7 @@ export function executeSelfBuild(
       upgradeWall(world, target.r, target.c, false);
       return;
     }
-    if (!wallTiles.length) desiredQueue.push('gatehouse', 'wall');
   }
-  if (/schoolhouse/.test(milestone)) desiredQueue.push('schoolhouse');
-  if (/scriptorium/.test(milestone)) desiredQueue.push('scriptorium');
-  if (/iron/.test(milestone)) desiredQueue.push('mine');
-  if (/lumber camp or quarry/.test(milestone)) desiredQueue.push('lumber_camp', 'quarry');
-
-  if (!counts.longhouse) desiredQueue.push('longhouse');
-  if (pop >= Math.min(housing - 2, housing * 0.85)) desiredQueue.push('house');
-  if (eraOf(clan) >= 4) {
-    if (!counts.alchemist) desiredQueue.push('alchemist');
-    if (!counts.hospital) desiredQueue.push('hospital');
-    if (!counts.steel_mill && (counts.mine || clan.stockpile.iron >= 40)) desiredQueue.push('steel_mill');
-    if (!counts.research_lab && (clan.culture.values === 'Knowledge' || counts.scriptorium)) desiredQueue.push('research_lab');
-  }
-  if ((counts.farm || 0) < Math.ceil(pop / 5) + 1) desiredQueue.push('farm');
-  if (!counts.docks && clan.culture.wayOfLife === 'Seafarers') desiredQueue.push('docks');
-  if ((counts.lumber_camp || 0) < (pop >= 14 && clan.stockpile.wood < pop * 6 ? 2 : 1)) {
-    desiredQueue.push('lumber_camp');
-  }
-  if (!counts.granary && (world.season === 'Summer' || world.season === 'Autumn')) desiredQueue.push('granary');
-  if (!counts.quarry) desiredQueue.push('quarry');
-  if (!counts.mine && (clan.culture.wayOfLife === 'Miners' || clan.culture.wayOfLife === 'Smiths' || pop >= 12)) {
-    desiredQueue.push('mine');
-  }
-  const wantsDefences = hasTenseNeighbor || t.aggression >= 60 || t.openness <= 38;
-  if (wantsDefences && stageOrd >= 1) {
-    // Gatehouses first where the avenues meet the wall ring, then the ring grows out from them
-    if ((counts.gatehouse || 0) < 4) desiredQueue.push('gatehouse');
-    // Wall stretches only from spare timber, so the ring never starves the houses and granaries
-    if ((counts.wall || 0) < wallRingTiles(world, capital).length && clan.stockpile.wood >= 140) desiredQueue.push('wall');
-  }
-  if (stageOrd >= 1) {
-    if (!counts.smithy) desiredQueue.push('smithy');
-    if (!counts.schoolhouse && (clan.culture.values === 'Knowledge' || pop >= 16)) desiredQueue.push('schoolhouse');
-    if (!counts.healer_hut) desiredQueue.push('healer_hut');
-    if (!counts.market && (t.openness >= 45 || clan.culture.wayOfLife === 'Traders')) desiredQueue.push('market');
-    if (!counts.barracks && (t.aggression >= 45 || pop >= 15)) desiredQueue.push('barracks');
-    if (!counts.tavern) desiredQueue.push('tavern');
-  }
-  if (stageOrd >= 2) {
-    if (!counts.temple && t.piety >= 45) desiredQueue.push('temple');
-    if (!counts.scriptorium && (clan.culture.values === 'Knowledge' || counts.schoolhouse)) desiredQueue.push('scriptorium');
-    if (wantsDefences && (counts.watchtower || 0) < (hasTenseNeighbor ? 2 : 1)) desiredQueue.push('watchtower');
-    if (!counts.docks) desiredQueue.push('docks');
-    if (!counts.workshop) desiredQueue.push('workshop');
-  }
-  if (stageOrd >= 3 && !counts.monument && (t.piety >= 60 || t.ambition >= 65)) {
-    desiredQueue.push('monument');
-  }
-  // A blueprint town paves its reserved streets as its land reaches them, so new plots get a street to front
-  if ((counts.road || 0) < 4 || (capital.blueprint && (counts.road || 0) < 60 && (bedsShort > 0 || rng.chance(0.4)))) desiredQueue.push('road');
 
   for (const bType of desiredQueue) {
     if (!canAffordBuilding(clan, bType)) continue;
